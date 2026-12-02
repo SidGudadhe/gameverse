@@ -335,11 +335,13 @@ export default function GameSubmitPage() {
         if (processData.scanResult) setScanResult(processData.scanResult);
       } else {
         setUploadStage('COMPLETE');
+        setTempUploadId('');
         setScanResult(processData.scanResult);
       }
-    } catch (err: any) {
+    } catch {
       // Graceful fallback to legacy /api/developer/upload if presigned fails
       try {
+        setUploadSessionId('');
         const formData = new FormData();
         formData.append('file', selected);
         const res = await fetch('/api/developer/upload', {
@@ -356,9 +358,9 @@ export default function GameSubmitPage() {
           setScanResult(data.scanResult);
           setTempUploadId(data.tempUploadId);
         }
-      } catch (fallbackErr: any) {
+      } catch {
         setUploadStage('FAILED');
-        setUploadError(`Upload connection error: ${err.message}`);
+        setUploadError('Upload connection error. Please check your archive and retry.');
       }
     } finally {
       setUploading(false);
@@ -413,6 +415,13 @@ export default function GameSubmitPage() {
 
     if (!rightsConfirmed || !prohibitedConfirmed || !termsAgreed) {
       setSubmitError('You must confirm copyright ownership, certify no prohibited content, and agree to distribution terms.');
+      return;
+    }
+
+    if (editingGame?.status === 'REJECTED' && !uploadSessionId && !tempUploadId) {
+      setSubmitError(
+        'This game was rejected by Admin. Please upload a fresh game ZIP build archive before resubmitting.'
+      );
       return;
     }
 
@@ -696,7 +705,7 @@ export default function GameSubmitPage() {
                         Unsaved Local Draft (Incomplete Submission)
                       </div>
                       <span className="text-[11px] text-amber-800 font-medium">
-                        User back gaya tha — click continue to finish upload
+                        You left this draft unfinished — click Continue Draft to resume upload
                       </span>
                     </div>
                   </div>
@@ -717,8 +726,11 @@ export default function GameSubmitPage() {
                 <div key={game.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
                   <div className="flex items-center gap-3.5">
                     <img
-                      src={game.thumbnailUrl}
+                      src={game.thumbnailUrl || '/images/placeholders/thumb.png'}
                       alt=""
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                      }}
                       className="w-14 h-9 rounded-lg object-cover bg-slate-100 border border-slate-200"
                     />
                     <div>
@@ -784,12 +796,20 @@ export default function GameSubmitPage() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-200/80 text-indigo-900 uppercase">
-                      Game Update Mode
+                      {editingGame.status === 'REJECTED' ? 'Rejected Build Re-upload' : 'Game Update Mode'}
                     </span>
                     {editingGame.status === 'PUBLISHED' ? (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         Live on GameVerse • Editable Anytime
+                      </span>
+                    ) : editingGame.status === 'REJECTED' ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200">
+                        Rejected • New ZIP Upload Required
+                      </span>
+                    ) : editingGame.status === 'UNPUBLISHED' ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
+                        Paused from Player Site by Admin
                       </span>
                     ) : (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
@@ -798,10 +818,14 @@ export default function GameSubmitPage() {
                     )}
                   </div>
                   <h3 className="font-heading font-black text-base text-slate-900">
-                    Modifying Details & Assets for: {editingGame.title}
+                    {editingGame.status === 'REJECTED'
+                      ? `Re-upload New Build Archive for: ${editingGame.title}`
+                      : `Modifying Details & Assets for: ${editingGame.title}`}
                   </h3>
                   <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-                    {requestRef
+                    {editingGame.status === 'REJECTED'
+                      ? 'This game was rejected by Admin and removed from the Player website. Upload a fresh game ZIP build archive below (along with any metadata fixes) to submit again for QA review.'
+                      : requestRef
                       ? 'Admin requested adjustments for this title. Update required information, media preview, or build bundle below. Submitting will send your update directly to Admin for verification.'
                       : 'You are modifying details for this title. You can update titles, descriptions, player modes, gameplay video, or upload an updated ZIP bundle. Submitting will route your updates directly to Admin for verification.'}
                   </p>
@@ -824,7 +848,11 @@ export default function GameSubmitPage() {
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span>Game Build Package</span>
-                <span className="text-xs font-normal text-slate-500">(Required ZIP Bundle)</span>
+                <span className="text-xs font-normal text-slate-500">
+                  {editingGame && editingGame.status !== 'REJECTED'
+                    ? '(Upload New ZIP Optional for Metadata Edits)'
+                    : '(Required ZIP Bundle)'}
+                </span>
               </h2>
               <p className="text-xs text-slate-500">
                 Must contain an <code className="text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded border border-indigo-200">index.html</code> at the root or main folder. Limit 100MB (max 350MB uncompressed).
@@ -956,7 +984,7 @@ export default function GameSubmitPage() {
                 type="text"
                 value={title}
                 onChange={(e) => handleTitleChange(e.target.value)}
-                placeholder="e.g. Neon Cyber Runner 2088"
+                placeholder="e.g. Skyward Drift"
                 required
                 className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
               />
@@ -1178,11 +1206,11 @@ export default function GameSubmitPage() {
               />
               <div className="w-24 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs">
                 <img
-                  src={thumbnailUrl}
+                  src={thumbnailUrl || '/images/placeholders/thumb.png'}
                   alt="Thumbnail Preview"
                   className="w-full h-full object-cover"
                   onError={(e) => {
-                    (e.target as any).src = 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=400&q=80';
+                    (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
                   }}
                 />
               </div>
@@ -1201,11 +1229,11 @@ export default function GameSubmitPage() {
               />
               <div className="w-48 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs">
                 <img
-                  src={bannerUrl}
+                  src={bannerUrl || '/images/placeholders/banner.png'}
                   alt="Banner Preview"
                   className="w-full h-full object-cover"
                   onError={(e) => {
-                    (e.target as any).src = 'https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80';
+                    (e.currentTarget as HTMLImageElement).src = '/images/placeholders/banner.png';
                   }}
                 />
               </div>
@@ -1515,7 +1543,7 @@ export default function GameSubmitPage() {
                 className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span className="text-xs text-slate-700 leading-relaxed">
-                I agree to the <strong className="text-slate-900">Gameverse Creator Distribution Agreement v1.0-2026</strong> and the 50% organic / 70% referral net in-game advertising revenue sharing model (website outer banners excluded).
+                I agree to the <strong className="text-slate-900">Gameverse Creator Distribution Agreement v1.0-2026</strong> and certify all build compliance disclosures above.
               </span>
             </label>
           </div>
@@ -1537,7 +1565,11 @@ export default function GameSubmitPage() {
             isLoading={submitting}
             disabled={submitting || uploading}
           >
-            {editingGame ? 'Save Changes & Submit to Admin for Review' : 'Submit Build for QA Review'}
+            {editingGame
+              ? editingGame.status === 'REJECTED'
+                ? 'Re-upload New Build & Resubmit to Admin'
+                : 'Save Changes & Submit to Admin for Review'
+              : 'Submit Build for QA Review'}
           </Button>
         </div>
       </form>

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { ExternalLink, X, Shield, Info } from 'lucide-react';
+import { ExternalLink, X, Info } from 'lucide-react';
 
 export type WebAdPlacement =
   | 'HOMEPAGE_TOP'
@@ -103,7 +103,7 @@ const PLACEMENT_CONFIG: Record<
     domain: 'gameverse.com',
     badge: 'Featured Partner Game',
     cta: 'Play Now (Free)',
-    ctaUrl: '/game/galaxy-odyssey-3d',
+    ctaUrl: '/game/neon-runner',
     imageUrl: '/images/placeholders/thumb.png',
   },
   GAME_DETAIL_BANNER: {
@@ -138,8 +138,8 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
   const [dismissed, setDismissed] = useState(false);
   const [showAdChoicesInfo, setShowAdChoicesInfo] = useState(false);
 
-  // Admin portal par koi bhi ad render nahi hona chahiye
-  if (pathname && pathname.startsWith('/admin')) {
+  // Suppress all ads inside Admin and Developer portals
+  if (pathname && (pathname.startsWith('/admin') || pathname.startsWith('/developer'))) {
     return null;
   }
 
@@ -207,6 +207,13 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
           <img
             src={config.imageUrl}
             alt={config.headline}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (!img.dataset.fallbackApplied) {
+                img.dataset.fallbackApplied = '1';
+                img.src = '/images/placeholders/thumb.png';
+              }
+            }}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
@@ -260,6 +267,13 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
             <img
               src={config.imageUrl}
               alt=""
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fallbackApplied) {
+                  img.dataset.fallbackApplied = '1';
+                  img.src = '/images/placeholders/thumb.png';
+                }
+              }}
               className="w-16 h-16 rounded-xl object-cover border border-slate-700/80 shadow-sm shrink-0"
             />
             <div>
@@ -306,7 +320,18 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
 
         <div className="p-4 space-y-3 pt-1">
           <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-800">
-            <img src={config.imageUrl} alt="" className="w-full h-full object-cover" />
+            <img
+              src={config.imageUrl}
+              alt=""
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fallbackApplied) {
+                  img.dataset.fallbackApplied = '1';
+                  img.src = '/images/placeholders/thumb.png';
+                }
+              }}
+              className="w-full h-full object-cover"
+            />
             <div className="absolute bottom-2 left-2 bg-black/70 text-[9px] font-sans text-white/90 px-2 py-0.5 rounded backdrop-blur-xs">
               {config.dimensions}
             </div>
@@ -347,7 +372,18 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
         {/* Left: Product Artwork & Copy */}
         <div className={`flex items-center ${isCompactBanner ? 'gap-2.5' : 'gap-3.5'} truncate`}>
           <div className={`hidden sm:block ${isCompactBanner ? 'w-8 h-8 rounded-lg' : 'w-12 h-12 rounded-xl'} overflow-hidden bg-slate-800 shrink-0 border border-slate-700`}>
-            <img src={config.imageUrl} alt="" className="w-full h-full object-cover" />
+            <img
+              src={config.imageUrl}
+              alt=""
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fallbackApplied) {
+                  img.dataset.fallbackApplied = '1';
+                  img.src = '/images/placeholders/thumb.png';
+                }
+              }}
+              className="w-full h-full object-cover"
+            />
           </div>
 
           <div className="truncate text-left">

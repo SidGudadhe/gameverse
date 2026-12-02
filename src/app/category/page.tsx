@@ -32,15 +32,15 @@ function AllCategoriesContent() {
   const [selectedMainCategory, setSelectedMainCategory] = useState<'ALL' | 'VEG' | 'NON_VEG'>(initialMainCategory);
 
   useEffect(() => {
-    if (initialMainParam) {
-      if (initialMainParam.toUpperCase() === 'VEG') {
-        setSelectedMainCategory('VEG');
-      } else if (
-        initialMainParam.toUpperCase() === 'NON_VEG' ||
-        initialMainParam.toLowerCase() === 'non-veg'
-      ) {
-        setSelectedMainCategory('NON_VEG');
-      }
+    if (!initialMainParam) {
+      setSelectedMainCategory('ALL');
+    } else if (initialMainParam.toUpperCase() === 'VEG') {
+      setSelectedMainCategory('VEG');
+    } else if (
+      initialMainParam.toUpperCase() === 'NON_VEG' ||
+      initialMainParam.toLowerCase() === 'non-veg'
+    ) {
+      setSelectedMainCategory('NON_VEG');
     }
   }, [initialMainParam]);
 
@@ -291,6 +291,7 @@ function AllCategoriesContent() {
               const isSelected = sortBy === item.id;
               return (
                 <button
+                  type="button"
                   key={item.id}
                   onClick={() => setSortBy(item.id as any)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${

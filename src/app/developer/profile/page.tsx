@@ -153,23 +153,17 @@ export default function StudioProfilePage() {
       } else {
         setErrorMsg(data.error || 'Failed to update studio profile.');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error saving studio profile.');
+    } catch {
+      setErrorMsg('Network error while saving studio profile.');
     } finally {
       setSaving(false);
     }
   };
 
+  const [confirmDeleteStep, setConfirmDeleteStep] = useState<'IDLE' | 'REQUEST' | 'CANCEL'>('IDLE');
+
   // Handle Account Deletion Request (30 Days Grace Period)
   const handleRequestDeletion = async () => {
-    if (
-      !window.confirm(
-        'Are you sure you want to request developer account deletion?\n\nA 30-day grace period will begin. You can cancel this anytime within 30 days before your data and games are permanently removed.'
-      )
-    ) {
-      return;
-    }
-
     setDeletionLoading(true);
     setSuccessMsg(null);
     setErrorMsg(null);
@@ -188,14 +182,15 @@ export default function StudioProfilePage() {
           scheduledDeletionAt: data.scheduledDeletionAt,
           daysRemaining: data.daysRemaining || 30,
         });
+        setConfirmDeleteStep('IDLE');
         setSuccessMsg(
           'Account deletion request submitted. You have a 30-day grace period to cancel before your account and titles are permanently purged.'
         );
       } else {
         setErrorMsg(data.error || 'Failed to request account deletion.');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error submitting deletion request.');
+    } catch {
+      setErrorMsg('Network error while submitting deletion request.');
     } finally {
       setDeletionLoading(false);
     }
@@ -203,10 +198,6 @@ export default function StudioProfilePage() {
 
   // Handle Cancel Account Deletion
   const handleCancelDeletion = async () => {
-    if (!window.confirm('Do you want to cancel the scheduled account deletion and keep your developer studio active?')) {
-      return;
-    }
-
     setDeletionLoading(true);
     setSuccessMsg(null);
     setErrorMsg(null);
@@ -225,12 +216,13 @@ export default function StudioProfilePage() {
           scheduledDeletionAt: null,
           daysRemaining: 0,
         });
+        setConfirmDeleteStep('IDLE');
         setSuccessMsg('Account deletion has been cancelled! Your developer studio is active.');
       } else {
         setErrorMsg(data.error || 'Failed to cancel account deletion.');
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error cancelling deletion.');
+    } catch {
+      setErrorMsg('Network error while cancelling deletion.');
     } finally {
       setDeletionLoading(false);
     }
@@ -325,16 +317,38 @@ export default function StudioProfilePage() {
             </div>
           </div>
 
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={handleCancelDeletion}
-              disabled={deletionLoading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-emerald-700 border border-emerald-300 text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Cancel Account Deletion</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            {confirmDeleteStep === 'CANCEL' ? (
+              <>
+                <span className="text-xs font-semibold text-amber-900 mr-1">Keep studio active?</span>
+                <button
+                  type="button"
+                  onClick={handleCancelDeletion}
+                  disabled={deletionLoading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <span>Confirm Keep Active</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteStep('IDLE')}
+                  disabled={deletionLoading}
+                  className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteStep('CANCEL')}
+                disabled={deletionLoading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-emerald-700 border border-emerald-300 text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Cancel Account Deletion</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -469,7 +483,7 @@ export default function StudioProfilePage() {
                 </span>
               </div>
               <span className="text-[11px] text-slate-400 mt-1 block">
-                Account email tied to your developer authentication and payouts.
+                Account email tied to your developer studio authentication and QA notifications.
               </span>
             </div>
           </div>
@@ -563,14 +577,34 @@ export default function StudioProfilePage() {
                 <strong>{deletionStatus.daysRemaining} days</strong> left to cancel this request.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleCancelDeletion}
-              disabled={deletionLoading}
-              className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-emerald-700 border border-emerald-300 font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
-            >
-              Cancel Deletion & Keep Account
-            </button>
+            {confirmDeleteStep === 'CANCEL' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCancelDeletion}
+                  disabled={deletionLoading}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  Confirm Cancel Deletion
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteStep('IDLE')}
+                  className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteStep('CANCEL')}
+                disabled={deletionLoading}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-emerald-700 border border-emerald-300 font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancel Deletion & Keep Account
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
@@ -583,15 +617,38 @@ export default function StudioProfilePage() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleRequestDeletion}
-              disabled={deletionLoading}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer disabled:opacity-50"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Request Account Deletion (30 Days)</span>
-            </button>
+            {confirmDeleteStep === 'REQUEST' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-rose-800">Schedule 30-day deletion?</span>
+                <button
+                  type="button"
+                  onClick={handleRequestDeletion}
+                  disabled={deletionLoading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirm Deletion</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteStep('IDLE')}
+                  disabled={deletionLoading}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteStep('REQUEST')}
+                disabled={deletionLoading}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Request Account Deletion (30 Days)</span>
+              </button>
+            )}
           </div>
         )}
       </div>

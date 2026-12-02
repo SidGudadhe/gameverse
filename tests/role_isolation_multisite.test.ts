@@ -118,9 +118,9 @@ describe('Multi-Portal Role Isolation & Cross-Role Access Prevention', () => {
   });
 
   // 7. Edge Middleware Role Enforcement for /admin browser navigation
-  it('7. should redirect unauthorized players attempting to visit /admin to login', () => {
+  it('7. should redirect unauthorized players attempting to visit /admin to login', async () => {
     const reqGuest = new NextRequest('http://localhost:3000/admin');
-    const resGuest = middleware(reqGuest);
+    const resGuest = await middleware(reqGuest);
     expect(resGuest.status).toBe(307);
     expect(resGuest.headers.get('location')).toContain('/auth/login?redirect=%2Fadmin');
 
@@ -129,30 +129,54 @@ describe('Multi-Portal Role Isolation & Cross-Role Access Prevention', () => {
         cookie: `gameverse_session=${playerToken}`,
       },
     });
-    const resPlayer = middleware(reqPlayer);
+    const resPlayer = await middleware(reqPlayer);
     expect(resPlayer.status).toBe(307);
     expect(resPlayer.headers.get('location')).toContain('/auth/login?redirect=%2Fadmin');
   });
 
   // 8. Edge Middleware Subdomain Isolation Routing
-  it('8. should rewrite admin.* and studio.* subdomains to their respective portals', () => {
+  it('8. should rewrite admin.* and studio.* subdomains to their respective portals with full auth & security headers', async () => {
     const reqAdminHost = new NextRequest('http://localhost:3000/', {
+      headers: {
+        host: 'admin.gameverse.com',
+        cookie: `gameverse_admin_session=${adminToken}`,
+      },
+    });
+    const resAdminHost = await middleware(reqAdminHost);
+    // NextResponse.rewrite returns an internal rewrite to /admin with security headers
+    expect(resAdminHost.headers.get('x-middleware-rewrite')).toContain('/admin');
+    expect(resAdminHost.headers.get('content-security-policy')).toContain("default-src 'self'");
+
+    // Cross-portal fallback (gameverse_session on admin.*) MUST NOT bypass Admin auth
+    const reqAdminCrossCookie = new NextRequest('http://localhost:3000/', {
       headers: {
         host: 'admin.gameverse.com',
         cookie: `gameverse_session=${adminToken}`,
       },
     });
-    const resAdminHost = middleware(reqAdminHost);
-    // NextResponse.rewrite returns an internal rewrite to /admin
-    expect(resAdminHost.headers.get('x-middleware-rewrite')).toContain('/admin');
+    const resAdminCrossCookie = await middleware(reqAdminCrossCookie);
+    expect(resAdminCrossCookie.status).toBe(307);
+    expect(resAdminCrossCookie.headers.get('location')).toContain('/admin/auth/login');
 
     const reqStudioHost = new NextRequest('http://localhost:3000/', {
+      headers: {
+        host: 'studio.gameverse.com',
+        cookie: `gameverse_developer_session=${devToken}`,
+      },
+    });
+    const resStudioHost = await middleware(reqStudioHost);
+    expect(resStudioHost.headers.get('x-middleware-rewrite')).toContain('/developer');
+    expect(resStudioHost.headers.get('content-security-policy')).toContain("default-src 'self'");
+
+    // Protected studio.* sub-page without gameverse_developer_session MUST NOT fall back to gameverse_session
+    const reqStudioProtectedCrossCookie = new NextRequest('http://localhost:3000/games', {
       headers: {
         host: 'studio.gameverse.com',
         cookie: `gameverse_session=${devToken}`,
       },
     });
-    const resStudioHost = middleware(reqStudioHost);
-    expect(resStudioHost.headers.get('x-middleware-rewrite')).toContain('/developer');
+    const resStudioProtectedCrossCookie = await middleware(reqStudioProtectedCrossCookie);
+    expect(resStudioProtectedCrossCookie.status).toBe(307);
+    expect(resStudioProtectedCrossCookie.headers.get('location')).toContain('/developer/auth/login');
   });
 });

@@ -464,7 +464,20 @@ describe('Player Portal Routes & Integration Tests', () => {
     const updateData = await updateRes.json();
     expect(updateData.settings.payoutMethod).toBe('BANK_WIRE');
 
-    // 13c. Submit Payout Request with Amount only
+    // 13c. Submit Payout Request backed by finalized balance
+    gvDb.createFinancialRecord({
+      creatorId: devUser.userId,
+      gameId: 'game-test-13c',
+      gameTitle: 'Payout Test Title',
+      period: 'October 2026',
+      grossRevenue: 1111.11,
+      deductions: 111.11,
+      netRevenue: 1000.0,
+      creatorShare: 500.0,
+      currency: 'INR',
+      status: 'FINALIZED',
+    });
+
     const requestReq = new NextRequest('http://localhost:3000/api/developer/payouts/request', {
       method: 'POST',
       headers: {

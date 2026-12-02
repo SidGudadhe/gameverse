@@ -57,9 +57,9 @@ export async function GET(req: NextRequest) {
       count: detailed.length,
       submissions: detailed,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to fetch submissions: ${err.message}` },
+      { success: false, error: 'Failed to fetch submissions.' },
       { status: 500 }
     );
   }

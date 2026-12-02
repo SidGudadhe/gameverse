@@ -17,6 +17,7 @@ interface GoogleAccountChooserProps {
   onClose: () => void;
   onAccountSelect: (account: GoogleAccount) => Promise<void>;
   isLoading?: boolean;
+  portal?: 'PLAYER' | 'DEVELOPER' | 'ADMIN';
 }
 
 export default function GoogleAccountChooser({
@@ -24,13 +25,26 @@ export default function GoogleAccountChooser({
   onClose,
   onAccountSelect,
   isLoading = false,
+  portal = 'PLAYER',
 }: GoogleAccountChooserProps) {
   const [deviceAccounts, setDeviceAccounts] = useState<GoogleAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  // Fetch real synchronized device accounts
+  // Close with Escape when idle
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !selectedEmail && !isLoading) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, selectedEmail, isLoading, onClose]);
+
+  // Fetch synchronized accounts safely without hardcoded personal emails
   useEffect(() => {
     if (isOpen) {
       setError('');
@@ -38,36 +52,24 @@ export default function GoogleAccountChooser({
       setLoadingAccounts(true);
 
       fetch('/api/auth/google/device-sync')
-        .then((res) => res.json())
+        .then(async (res) => {
+          if (!res.ok) {
+            throw new Error('Unable to load Google accounts.');
+          }
+          return res.json();
+        })
         .then((data) => {
           if (data.deviceAccounts && data.deviceAccounts.length > 0) {
             setDeviceAccounts(data.deviceAccounts);
           } else {
-            // Default device account fallback if offline
-            setDeviceAccounts([
-              {
-                email: 'sidprojects96@gmail.com',
-                name: 'Sid Gudadhe',
-                avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=sidprojects96%40gmail.com',
-                avatarBg: 'bg-gradient-to-tr from-[#4285F4] to-[#34A853]',
-                initials: 'SG',
-                isDeviceDefault: true,
-              },
-            ]);
+            setDeviceAccounts([]);
+            setError('No Google accounts available in sandbox sync. Use the popup option below.');
           }
           setLoadingAccounts(false);
         })
         .catch(() => {
-          setDeviceAccounts([
-            {
-              email: 'sidprojects96@gmail.com',
-              name: 'Sid Gudadhe',
-              avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=sidprojects96%40gmail.com',
-              avatarBg: 'bg-gradient-to-tr from-[#4285F4] to-[#34A853]',
-              initials: 'SG',
-              isDeviceDefault: true,
-            },
-          ]);
+          setDeviceAccounts([]);
+          setError('Google account sync is unavailable in this environment. Use the popup window below or email login.');
           setLoadingAccounts(false);
         });
     }
@@ -93,7 +95,7 @@ export default function GoogleAccountChooser({
     const top = window.screenY + (window.outerHeight - height) / 2;
 
     const popup = window.open(
-      '/api/auth/google/popup',
+      `/api/auth/google/popup?portal=${encodeURIComponent(portal)}`,
       'GoogleOAuthPopup',
       `width=${width},height=${height},left=${left},top=${top},status=no,menubar=no,toolbar=no`
     );

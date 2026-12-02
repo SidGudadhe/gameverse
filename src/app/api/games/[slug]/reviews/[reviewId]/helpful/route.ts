@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '../../../../../../../lib/security/middleware';
+import { checkRateLimit, requireAuth } from '../../../../../../../lib/security/middleware';
 import { gvDb } from '../../../../../../../lib/database';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +15,33 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   try {
     const { user, errorResponse } = requireAuth(req);
     if (errorResponse) return errorResponse;
+
+    const rate = checkRateLimit(`review_helpful:${user!.userId}`, 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please slow down.' },
+        { status: 429 }
+      );
+    }
+
+    const game = gvDb.getGameBySlug(params.slug) || gvDb.getGameById(params.slug);
+    if (!game || game.status !== 'PUBLISHED') {
+      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
+    }
+
+    const targetReview = (gvDb.state.reviews || []).find(
+      (r) => r.id === params.reviewId && r.gameId === game.id
+    );
+    if (!targetReview) {
+      return NextResponse.json({ error: 'Review not found for this game.' }, { status: 404 });
+    }
+
+    if (targetReview.userId === user!.userId) {
+      return NextResponse.json(
+        { error: 'You cannot vote your own review as helpful.' },
+        { status: 400 }
+      );
+    }
 
     const result = gvDb.voteHelpfulReview(params.reviewId, user!.userId);
 

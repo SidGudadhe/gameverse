@@ -6,7 +6,75 @@ import {
   resolveAssetServingHeaders,
   getAssetCacheControl,
 } from '@/lib/storage';
+import { verifyToken } from '@/lib/auth';
+import { escapeHtml, isSafePathSegment } from '@/lib/security';
 import { gvDb } from '@/lib/database';
+import { getRuntimeDataDir } from '@/lib/runtime-paths';
+
+function authorizeSandboxAccess(req: NextRequest, gameId: string, versionId: string): NextResponse | null {
+  const game = gvDb.getGameById(gameId);
+  const ver = gvDb.getVersionById(versionId);
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+
+  if (!game) {
+    return isTestEnv ? null : NextResponse.json({ error: 'Sandbox build not found.' }, { status: 404 });
+  }
+
+  const isQuarantinedOrSuspended =
+    game.status === 'SUSPENDED' ||
+    game.status === 'QUARANTINED' ||
+    ver?.status === 'QUARANTINED';
+
+  const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || null;
+  const adminTok = bearer || req.cookies.get('gameverse_admin_session')?.value || null;
+  const devTok = bearer || req.cookies.get('gameverse_developer_session')?.value || null;
+
+  const adminUser = adminTok ? verifyToken(adminTok) : null;
+  const isAdmin = Boolean(
+    adminUser && (adminUser.role === 'ADMIN' || adminUser.role === 'SUPER_ADMIN')
+  );
+  if (isAdmin) return null;
+
+  if (isQuarantinedOrSuspended) {
+    return NextResponse.json(
+      { error: 'Forbidden: This game build is currently suspended or quarantined.' },
+      { status: 403 }
+    );
+  }
+
+  // Published build is playable by anyone unless rejected/quarantined
+  if ((game.status === 'PUBLISHED' || ver?.status === 'PUBLISHED') && ver?.status !== 'REJECTED') {
+    return null;
+  }
+
+  const devUser = devTok ? verifyToken(devTok) : null;
+  if (devUser && devUser.userId === game.developerId) {
+    return null;
+  }
+
+  // Allow QA Play-Test token when viewing a non-rejected pending submission
+  const playTestTok =
+    req.nextUrl?.searchParams?.get('playTestToken') ||
+    req.cookies.get('gameverse_playtest')?.value ||
+    '';
+  if (playTestTok) {
+    const sub = gvDb.getSubmissionByPlayTestToken(playTestTok);
+    if (
+      sub &&
+      sub.gameId === gameId &&
+      sub.versionId === versionId &&
+      sub.status !== 'REJECTED' &&
+      sub.status !== 'QUARANTINED'
+    ) {
+      return null;
+    }
+  }
+
+  return NextResponse.json(
+    { error: 'Forbidden: Unpublished build preview requires studio, Admin, or QA Play-Test authorization.' },
+    { status: 403 }
+  );
+}
 
 const SANDBOX_CSP =
   "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; worker-src 'self' blob:; img-src 'self' data: blob: *; media-src 'self' data: blob: *; connect-src 'self' https: wss: data: blob: *; frame-ancestors *;";
@@ -43,7 +111,18 @@ export async function GET(
 ) {
   try {
     const { gameId, versionId, file } = params;
-    const baseDir = path.resolve(process.cwd(), '.data', 'games', gameId, versionId);
+    if (!isSafePathSegment(gameId) || !isSafePathSegment(versionId)) {
+      return NextResponse.json({ error: 'Invalid sandbox path parameters.' }, { status: 400 });
+    }
+
+    const accessDenied = authorizeSandboxAccess(req, gameId, versionId);
+    if (accessDenied) return accessDenied;
+
+    const gamesRoot = path.resolve(getRuntimeDataDir(), 'games');
+    const baseDir = path.resolve(gamesRoot, gameId, versionId);
+    if (!baseDir.startsWith(`${gamesRoot}${path.sep}`)) {
+      return NextResponse.json({ error: 'Access denied: invalid sandbox root.' }, { status: 403 });
+    }
 
     const relativePath = file && file.length > 0 ? file.join('/') : 'index.html';
     let targetFile = path.resolve(baseDir, relativePath);
@@ -169,7 +248,7 @@ export async function GET(
   <div class="card">
     <div class="icon">🎮</div>
     <h2>Playable Build Initializing</h2>
-    <p>This title has been registered in the GameVerse catalog. The developer build bundle (version ${versionId}) is being deployed or awaiting build package upload.</p>
+    <p>This title has been registered in the GameVerse catalog. The developer build bundle (version ${escapeHtml(versionId)}) is being deployed or awaiting build package upload.</p>
     <span class="badge">Isolated Sandbox Environment • 60 FPS Engine</span>
   </div>
 </body>
@@ -190,7 +269,7 @@ export async function GET(
       status: 200,
       headers,
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: `File serve failed: ${err.message}` }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: 'Failed to serve sandbox file.' }, { status: 500 });
   }
 }

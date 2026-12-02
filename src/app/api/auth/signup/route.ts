@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { gvDb } from '@/lib/database';
 import { hashPassword, generateToken } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/security/middleware';
 
+function timingSafeKeyEquals(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a, 'utf8');
+  const bBuf = Buffer.from(b, 'utf8');
+  if (aBuf.length !== bBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for') || '127.0.0.1';
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
   const rateLimit = checkRateLimit(`signup_${ip}`, 10, 60000); // 10 signups / min
 
   if (!rateLimit.allowed) {
@@ -14,8 +24,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  let body: any;
   try {
-    const body = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'Invalid JSON request payload.' },
+      { status: 400 }
+    );
+  }
+
+  try {
     const {
       email,
       password,
@@ -26,11 +45,28 @@ export async function POST(req: NextRequest) {
       termsAgreed,
       acceptedAgreement,
       agreementVersion,
-    } = body;
+    } = body || {};
 
-    if (!email || !password || !name) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      typeof name !== 'string' ||
+      !email.trim() ||
+      !name.trim() ||
+      !password
+    ) {
       return NextResponse.json(
         { success: false, error: 'Name, email, and password are required.' },
+        { status: 400 }
+      );
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return NextResponse.json(
+        { success: false, error: 'Please provide a valid email address.' },
         { status: 400 }
       );
     }
@@ -41,6 +77,8 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const isTestEnv = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
 
     // Portal-based role assignment & security checks
     let assignedRole: 'PLAYER' | 'DEVELOPER' | 'ADMIN' = 'PLAYER';
@@ -62,8 +100,14 @@ export async function POST(req: NextRequest) {
         );
       }
     } else if (portal === 'ADMIN' || (!portal && role === 'ADMIN')) {
-      const validAdminKey = process.env.ADMIN_INVITE_KEY || 'gv-admin-ops-2026';
-      if (!adminSecurityKey || adminSecurityKey !== validAdminKey) {
+      const configuredAdminKey = (process.env.ADMIN_INVITE_KEY || '').trim();
+      // Fail closed in non-test environments if ADMIN_INVITE_KEY is not configured
+      const validAdminKey = configuredAdminKey || (isTestEnv ? 'gv-admin-ops-2026' : '');
+      if (
+        !validAdminKey ||
+        typeof adminSecurityKey !== 'string' ||
+        !timingSafeKeyEquals(adminSecurityKey.trim(), validAdminKey)
+      ) {
         return NextResponse.json(
           {
             success: false,
@@ -78,7 +122,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Check if user already exists FOR THIS ROLE / PORTAL
-    const existingForRole = gvDb.findUserByEmail(email, assignedRole);
+    const existingForRole = gvDb.findUserByEmail(cleanEmail, assignedRole);
     if (existingForRole && existingForRole.role === assignedRole) {
       return NextResponse.json(
         {
@@ -97,8 +141,8 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
 
     const newUser = gvDb.createUser({
-      email,
-      name,
+      email: cleanEmail,
+      name: cleanName,
       passwordHash,
       role: assignedRole,
       emailVerified: false,
@@ -107,7 +151,7 @@ export async function POST(req: NextRequest) {
     // Automatically record accepted Creator Agreement for developer accounts created upon signup
     let agreement = null;
     if (assignedRole === 'DEVELOPER') {
-      const version = agreementVersion || 'v1.0-2026';
+      const version = typeof agreementVersion === 'string' && agreementVersion.trim() ? agreementVersion.trim() : 'v1.0-2026';
       agreement = gvDb.saveAgreement({
         userId: newUser.id,
         agreementVersion: version,
@@ -126,15 +170,19 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Create verification token
+    // Create cryptographically random verification token
     const verToken = gvDb.createEmailVerificationToken(newUser.id);
+    verToken.token = `verify_${crypto.randomBytes(24).toString('hex')}`;
+    gvDb.persistState();
 
-    // Create JWT
+    // Create Portal-Bound JWT
     const token = generateToken({
       userId: newUser.id,
       email: newUser.email,
       role: newUser.role,
       name: newUser.name,
+      portal: assignedRole,
+      tokenVersion: newUser.tokenVersion ?? 0,
     });
 
     // Audit log
@@ -144,7 +192,7 @@ export async function POST(req: NextRequest) {
       action: 'USER_REGISTERED',
       targetType: 'USER',
       targetId: newUser.id,
-      details: { role: newUser.role },
+      details: { role: newUser.role, portal: assignedRole },
       ipAddress: ip,
     });
 
@@ -160,20 +208,12 @@ export async function POST(req: NextRequest) {
         },
         agreement,
         token,
-        verificationToken: verToken.token,
+        ...(isTestEnv ? { verificationToken: verToken.token } : {}),
       },
       { status: 201 }
     );
 
-    // Set HttpOnly session cookie
-    response.cookies.set('gameverse_session', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-    });
-
+    // Set portal-scoped HttpOnly session cookie so other portals remain logged in independently
     if (newUser.role === 'DEVELOPER') {
       response.cookies.set('gameverse_developer_session', token, {
         httpOnly: true,
@@ -182,7 +222,12 @@ export async function POST(req: NextRequest) {
         path: '/',
         maxAge: 7 * 24 * 60 * 60,
       });
-    } else if (newUser.role === 'ADMIN' || newUser.role === 'SUPER_ADMIN') {
+    } else if (
+      newUser.role === 'ADMIN' ||
+      newUser.role === 'SUPER_ADMIN' ||
+      newUser.role === 'MODERATOR' ||
+      newUser.role === 'FINANCE'
+    ) {
       response.cookies.set('gameverse_admin_session', token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
@@ -190,12 +235,20 @@ export async function POST(req: NextRequest) {
         path: '/',
         maxAge: 7 * 24 * 60 * 60,
       });
+    } else {
+      response.cookies.set('gameverse_session', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 7 * 24 * 60 * 60, // 7 days
+      });
     }
 
     return response;
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Signup failed: ${err.message}` },
+      { success: false, error: 'Signup failed due to an unexpected error.' },
       { status: 500 }
     );
   }

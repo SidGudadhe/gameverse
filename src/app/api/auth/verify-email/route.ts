@@ -1,19 +1,50 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { gvDb } from '@/lib/database';
+import { checkRateLimit } from '@/lib/security/middleware';
+
+function withNoStore(res: NextResponse): NextResponse {
+  res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.headers.set('Pragma', 'no-cache');
+  return res;
+}
 
 export async function POST(req: NextRequest) {
-  try {
-    const { token } = await req.json();
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+  const rateLimit = checkRateLimit(`verify_email_ip_${ip}`, 15, 60000);
+  if (!rateLimit.allowed) {
+    const retryAfter = Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1000));
+    const res = NextResponse.json(
+      { success: false, error: 'Too many verification attempts. Please try again later.', retryAfter },
+      { status: 429 }
+    );
+    res.headers.set('Retry-After', retryAfter.toString());
+    return withNoStore(res);
+  }
 
-    if (!token) {
-      return NextResponse.json({ success: false, error: 'Verification token is required.' }, { status: 400 });
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return withNoStore(
+      NextResponse.json({ success: false, error: 'Invalid JSON request payload.' }, { status: 400 })
+    );
+  }
+
+  try {
+    const rawToken = body?.token;
+    if (typeof rawToken !== 'string' || !rawToken.trim()) {
+      return withNoStore(
+        NextResponse.json({ success: false, error: 'Verification token is required.' }, { status: 400 })
+      );
     }
 
-    const verifiedUser = gvDb.verifyEmailToken(token);
+    const verifiedUser = gvDb.verifyEmailToken(rawToken.trim());
     if (!verifiedUser) {
-      return NextResponse.json(
-        { success: false, error: 'Invalid or expired email verification token.' },
-        { status: 400 }
+      return withNoStore(
+        NextResponse.json(
+          { success: false, error: 'Invalid or expired email verification token.' },
+          { status: 400 }
+        )
       );
     }
 
@@ -24,19 +55,26 @@ export async function POST(req: NextRequest) {
       targetType: 'USER',
       targetId: verifiedUser.id,
       details: {},
-      ipAddress: req.headers.get('x-forwarded-for') || '127.0.0.1',
+      ipAddress: ip,
     });
 
-    return NextResponse.json({
-      success: true,
-      message: 'Email address successfully verified.',
-      user: {
-        id: verifiedUser.id,
-        email: verifiedUser.email,
-        emailVerified: true,
-      },
-    });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return withNoStore(
+      NextResponse.json({
+        success: true,
+        message: 'Email address successfully verified.',
+        user: {
+          id: verifiedUser.id,
+          email: verifiedUser.email,
+          emailVerified: true,
+        },
+      })
+    );
+  } catch {
+    return withNoStore(
+      NextResponse.json(
+        { success: false, error: 'Email verification failed due to an unexpected error.' },
+        { status: 500 }
+      )
+    );
   }
 }

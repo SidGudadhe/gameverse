@@ -22,11 +22,31 @@ const PROFANITY_PATTERNS = [
   /\b(scam|cheat|hack|free robux|download link|bit\.ly|t\.co)\b/i,
 ];
 
+export function hasUnsafeHtmlOrScheme(text: string): boolean {
+  return (
+    /<\s*(script|iframe|object|embed|svg|style|link|meta)\b/i.test(text) ||
+    /\bon[a-z]+\s*=/i.test(text) ||
+    /\bjavascript\s*:/i.test(text)
+  );
+}
+
+/**
+ * Strips potentially dangerous HTML angle brackets and control characters from plain-text inputs.
+ */
+export function sanitizePlainText(input: unknown, maxLength = 1000): string {
+  if (typeof input !== 'string') return '';
+  return input
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
 /**
  * Validates player handle format and reserved status.
  */
-export function validateUsername(username?: string): { valid: boolean; cleanUsername?: string; reason?: string } {
-  if (!username) {
+export function validateUsername(username?: unknown): { valid: boolean; cleanUsername?: string; reason?: string } {
+  if (typeof username !== 'string' || !username.trim()) {
     return { valid: false, reason: 'Username is required.' };
   }
 
@@ -51,10 +71,10 @@ export function validateUsername(username?: string): { valid: boolean; cleanUser
 }
 
 /**
- * Moderates review commentary for length, repetitive spam, and offensive language.
+ * Moderates review commentary for length, repetitive spam, XSS, and offensive language.
  */
-export function moderateReviewContent(comment?: string): { approved: boolean; reason?: string } {
-  if (!comment || comment.trim().length < 5) {
+export function moderateReviewContent(comment?: unknown): { approved: boolean; reason?: string } {
+  if (typeof comment !== 'string' || comment.trim().length < 5) {
     return { approved: false, reason: 'Review commentary must be at least 5 characters.' };
   }
 
@@ -62,6 +82,10 @@ export function moderateReviewContent(comment?: string): { approved: boolean; re
 
   if (clean.length > 1000) {
     return { approved: false, reason: 'Review commentary cannot exceed 1000 characters.' };
+  }
+
+  if (hasUnsafeHtmlOrScheme(clean)) {
+    return { approved: false, reason: 'Review commentary contains prohibited HTML or script content.' };
   }
 
   // Detect spam (e.g. "aaaaa" or single char repeated > 10 times)

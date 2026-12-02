@@ -5,25 +5,14 @@ import { useSearchParams } from 'next/navigation';
 import GameCard from '@/components/GameCard';
 import {
   Search as SearchIcon,
-  Filter,
-  SlidersHorizontal,
   Sparkles,
-  Gamepad2,
-  Flame,
-  Star,
-  Clock,
   Compass,
   Send,
   CheckCircle,
-  HelpCircle,
-  Layers,
+  AlertCircle,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
 import WebAdBanner from '@/components/ads/WebAdBanner';
 import { useAuth } from '@/context/AuthContext';
-
-const POPULAR_TAGS = ['Retro', 'Runner', 'Cyberpunk', 'Dungeon', 'Physics', 'Pixel', 'WebGL'];
 
 function SearchContent() {
   const { isAuthenticated, openAuthModal } = useAuth();
@@ -35,17 +24,26 @@ function SearchContent() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'trending' | 'popular' | 'top_rated' | 'newest'>(initialSort);
   const [games, setGames] = useState<any[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   // Fallback recommendations when 0 results found
   const [fallbackRecommendations, setFallbackRecommendations] = useState<any[]>([]);
   const [requestSent, setRequestSent] = useState(false);
 
+  useEffect(() => {
+    setQuery(initialQuery);
+  }, [initialQuery]);
+
+  useEffect(() => {
+    setSortBy(initialSort);
+  }, [initialSort]);
+
   // Fetch games from /api/games
   const executeSearch = async () => {
     try {
       setLoading(true);
+      setSearchError(null);
       const params = new URLSearchParams();
       if (query.trim()) params.set('search', query.trim());
       if (selectedCategory !== 'all') params.set('category', selectedCategory);
@@ -57,15 +55,17 @@ function SearchContent() {
         const data = await res.json();
         const found = data.games || [];
         setGames(found);
-        setTotalCount(data.total || 0);
 
         // If no games found, trigger smart fallback recommendations
         if (found.length === 0 && query.trim()) {
           fetchFallbackRecommendations(query.trim());
         }
+      } else {
+        setSearchError('Unable to load search results right now. Please try again.');
       }
     } catch (err) {
       console.error('Search query failed:', err);
+      setSearchError('Network error while searching the game catalog.');
     } finally {
       setLoading(false);
     }
@@ -145,11 +145,31 @@ function SearchContent() {
         </select>
       </div>
 
-      {/* 5. SEARCH RESULTS SPONSORED LISTING (Placement: Search results mein sponsored game) */}
+      {/* Search Results Sponsored Listing */}
       <WebAdBanner placement="SEARCH_SPONSORED" />
 
-      {/* Results Grid */}
-      {games.length > 0 ? (
+      {/* Error State vs Results Grid */}
+      {searchError ? (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs text-rose-700 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {searchError}
+          </span>
+          <button
+            type="button"
+            onClick={executeSearch}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500 transition-colors cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-56 rounded-2xl bg-slate-100 animate-pulse border border-slate-200" />
+          ))}
+        </div>
+      ) : games.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {games.map((g) => (
             <GameCard key={g.id} game={g} />

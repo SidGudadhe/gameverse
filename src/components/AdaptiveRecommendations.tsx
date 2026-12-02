@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import GameCard from '@/components/GameCard';
 import { RecommendationsSkeleton } from '@/components/ui/Skeleton';
 import { MOOD_DEFINITIONS, GameMood } from '@/types/recommendations';
+import { useAuth } from '@/context/AuthContext';
 
 interface AdaptiveRecommendationsProps {
   initialMood?: GameMood;
@@ -34,6 +35,7 @@ export default function AdaptiveRecommendations({
   limit = 8,
   mainCategory,
 }: AdaptiveRecommendationsProps) {
+  const { user } = useAuth();
   const [activeMood, setActiveMood] = useState<GameMood>(initialMood);
 
   // Affinity-ordered mood buttons — initially default order
@@ -44,7 +46,8 @@ export default function AdaptiveRecommendations({
   const [loading, setLoading] = useState(true);
 
   const fetchRecommendations = useCallback(async (mood: GameMood) => {
-    const key = `${mood}_${excludeGameId || ''}_${limit}_${mainCategory || 'ALL'}`;
+    const userKey = user?.id || 'guest';
+    const key = `${userKey}_${mood}_${excludeGameId || ''}_${limit}_${mainCategory || 'ALL'}`;
     const cached = recCache.get(key);
 
     if (cached) {
@@ -85,7 +88,7 @@ export default function AdaptiveRecommendations({
     } finally {
       setLoading(false);
     }
-  }, [excludeGameId, limit, mainCategory]);
+  }, [user?.id, excludeGameId, limit, mainCategory]);
 
   useEffect(() => {
     fetchRecommendations(activeMood);

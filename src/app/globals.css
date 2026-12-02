@@ -44,6 +44,82 @@ body {
   box-shadow: 0 4px 20px -2px rgba(99, 102, 241, 0.25);
 }
 
+/* Tailwind v4->v3 compatibility shims & UI animations */
+.shadow-xs {
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+.shadow-2xs {
+  box-shadow: 0 1px 1px 0 rgb(0 0 0 / 0.04);
+}
+
+.drop-shadow-xs {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.05));
+}
+
+.backdrop-blur-xs {
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.outline-hidden {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.z-1 { z-index: 1; }
+.z-2 { z-index: 2; }
+.z-3 { z-index: 3; }
+.z-25 { z-index: 25; }
+.z-35 { z-index: 35; }
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes gv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gv-scale-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes gv-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-fade-in,
+.animate-in {
+  animation: gv-fade-in 0.2s ease-out both;
+}
+
+.animate-scale-up {
+  animation: gv-scale-up 0.2s ease-out both;
+}
+
+.animate-shimmer {
+  animation: gv-shimmer 1.6s infinite;
+}
+
 .glow-cyan {
   box-shadow: 0 4px 20px -2px rgba(6, 182, 212, 0.25);
 }

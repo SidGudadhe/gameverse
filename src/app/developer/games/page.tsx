@@ -11,7 +11,6 @@ import {
   Eye,
   Upload,
   Sparkles,
-  IndianRupee,
   Star,
   Copy,
   Check,
@@ -35,11 +34,11 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
-import WebAdBanner from '@/components/ads/WebAdBanner';
 
 export default function MyGamesPage() {
   const [games, setGames] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [gamesError, setGamesError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -81,13 +80,18 @@ export default function MyGamesPage() {
   const [settingsFeedback, setSettingsFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadGames = () => {
+    setGamesError(null);
     fetch('/api/developer/games')
-      .then((res) => res.json())
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to load studio games.');
+        return data;
+      })
       .then((data) => {
         setGames(data.games || data.data || []);
       })
-      .catch((err) => {
-        console.error('Failed to load studio games:', err);
+      .catch((err: any) => {
+        setGamesError(err?.message || 'Unable to load studio games.');
       })
       .finally(() => {
         setLoading(false);
@@ -101,11 +105,14 @@ export default function MyGamesPage() {
   const handleCopyLink = (game: any) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
     const fullUrl = `${origin}/sandbox/${game.id}/${game.currentVersionId || 'v1'}`;
-    navigator.clipboard.writeText(fullUrl);
-    setCopiedId(game.id);
-    setTimeout(() => {
-      setCopiedId((prev) => (prev === game.id ? null : prev));
-    }, 2000);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(fullUrl).then(() => {
+        setCopiedId(game.id);
+        setTimeout(() => {
+          setCopiedId((prev) => (prev === game.id ? null : prev));
+        }, 2000);
+      }).catch(() => {});
+    }
   };
 
   // ================= VERSIONS & ROLLBACK HANDLERS =================
@@ -116,13 +123,15 @@ export default function MyGamesPage() {
     setRollbackFeedback(null);
     try {
       const res = await fetch(`/api/developer/games/${game.id}/versions`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setVersionsList(data.versions || []);
         setRollbackHistory(data.rollbacks || []);
+      } else {
+        setRollbackFeedback({ type: 'error', text: data.error || 'Failed to load versions.' });
       }
-    } catch (err) {
-      console.error('Error fetching versions:', err);
+    } catch {
+      setRollbackFeedback({ type: 'error', text: 'Network error while fetching versions.' });
     } finally {
       setLoadingVersions(false);
     }
@@ -157,8 +166,8 @@ export default function MyGamesPage() {
         openVersionsModal(versionsModalGame);
         loadGames();
       }
-    } catch (err: any) {
-      setRollbackFeedback({ type: 'error', text: `Rollback network error: ${err.message}` });
+    } catch {
+      setRollbackFeedback({ type: 'error', text: 'Rollback network error. Please try again.' });
     } finally {
       setRollbackSubmitting(false);
     }
@@ -185,8 +194,8 @@ export default function MyGamesPage() {
         openVersionsModal(versionsModalGame);
         loadGames();
       }
-    } catch (err: any) {
-      setRollbackFeedback({ type: 'error', text: `Publish error: ${err.message}` });
+    } catch {
+      setRollbackFeedback({ type: 'error', text: 'Network error while publishing version.' });
     } finally {
       setRollbackSubmitting(false);
     }
@@ -314,9 +323,9 @@ export default function MyGamesPage() {
           loadGames();
         }
       }
-    } catch (err: any) {
+    } catch {
       setUpdateStage('FAILED');
-      setUpdateError(`Upload workflow error: ${err.message}`);
+      setUpdateError('Upload workflow failed. Please check your archive and retry.');
     } finally {
       setUpdateUploading(false);
     }
@@ -362,8 +371,8 @@ export default function MyGamesPage() {
         setSettingsFeedback({ type: 'success', text: 'Game settings updated successfully.' });
         loadGames();
       }
-    } catch (err: any) {
-      setSettingsFeedback({ type: 'error', text: `Settings save error: ${err.message}` });
+    } catch {
+      setSettingsFeedback({ type: 'error', text: 'Network error while saving settings.' });
     } finally {
       setSettingsSaving(false);
     }
@@ -379,15 +388,19 @@ export default function MyGamesPage() {
     return matchesStatus && matchesQuery;
   });
 
-  const totalCatalogEarnings = games.reduce((acc, g) => acc + (g.earnings || 0), 0);
-  const averageRevenueOfGame =
-    games.length > 0 ? Math.round((totalCatalogEarnings / games.length) * 100) / 100 : 0;
   const totalCatalogPlaytime = games.reduce((acc, g) => acc + (g.playtimeHours || 0), 0);
+  const averagePlaytimeOfGame =
+    games.length > 0 ? Math.round((totalCatalogPlaytime / games.length) * 10) / 10 : 0;
   const totalPlays = games.reduce((acc, g) => acc + (g.totalPlays || 0), 0);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 animate-fade-in">
       {/* Header */}
+      {gamesError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {gamesError}
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="flex items-center gap-4">
           <DeveloperLogo size="lg" />
@@ -402,7 +415,7 @@ export default function MyGamesPage() {
               My Studio Games & Versions
             </h1>
             <p className="text-slate-600 text-xs sm:text-sm mt-0.5">
-              Cloudflare R2 storage, edge CDN delivery, live version management, and instant rollback controls.
+              Manage live builds, release versions, and game updates.
             </p>
           </div>
         </div>
@@ -445,47 +458,47 @@ export default function MyGamesPage() {
           <div className="font-heading font-black text-2xl text-indigo-600">
             {totalPlays.toLocaleString()}
           </div>
-          <span className="text-[10px] text-slate-400">Edge CDN cached streams</span>
+          <span className="text-[10px] text-slate-400">Verified player sessions</span>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Average Revenue of a Game
+              Avg Playtime of a Game
             </span>
             {games.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowAvgBreakdown((prev) => !prev)}
-                className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer shrink-0"
+                className="text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer shrink-0"
               >
                 {showAvgBreakdown ? 'Hide' : 'Breakdown'}
               </button>
             )}
           </div>
-          <div className="font-heading font-black text-2xl text-emerald-600 font-mono">
-            ₹{averageRevenueOfGame.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <div className="font-heading font-black text-2xl text-indigo-600 font-mono">
+            {averagePlaytimeOfGame.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} hrs
           </div>
           <span className="text-[10px] text-slate-400 block">
-            Avg. in-game ad earning across {games.length} {games.length === 1 ? 'game' : 'games'}
+            Avg. playtime across {games.length} {games.length === 1 ? 'game' : 'games'}
           </span>
         </div>
       </div>
 
-      {/* Average Revenue of a Game — Per-Game Player Earnings Section */}
+      {/* Average Playtime of a Game — Per-Game Breakdown Section */}
       {showAvgBreakdown && games.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <IndianRupee className="w-4 h-4 text-emerald-600" />
+              <Clock className="w-4 h-4 text-indigo-600" />
               <h2 className="font-heading font-bold text-sm text-slate-900">
-                Average Revenue of a Game — Per-Game Player Earnings
+                Average Playtime of a Game — Per-Game Engagement Breakdown
               </h2>
             </div>
             <span className="text-[11px] font-mono text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-              ₹{totalCatalogEarnings.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} total in-game ads ÷ {games.length} {games.length === 1 ? 'game' : 'games'} ={' '}
-              <strong className="text-emerald-700">
-                ₹{averageRevenueOfGame.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} avg
+              {(Math.round(totalCatalogPlaytime * 10) / 10).toLocaleString('en-IN')} total hrs ÷ {games.length} {games.length === 1 ? 'game' : 'games'} ={' '}
+              <strong className="text-indigo-700">
+                {averagePlaytimeOfGame.toFixed(1)} hrs avg
               </strong>
             </span>
           </div>
@@ -496,24 +509,20 @@ export default function MyGamesPage() {
                 <tr>
                   <th className="px-5 py-2.5">Game Title</th>
                   <th className="px-5 py-2.5 text-right">Player Plays</th>
-                  <th className="px-5 py-2.5 text-right">Avg / Play (In-Game Ads)</th>
-                  <th className="px-5 py-2.5 text-right">Game In-Game Ad Revenue</th>
+                  <th className="px-5 py-2.5 text-right">Avg Mins / Play</th>
+                  <th className="px-5 py-2.5 text-right">Total Playtime</th>
                   <th className="px-5 py-2.5 text-right">Vs. Studio Game Average</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {games.map((g) => {
-                  const gEarnings = Number(g.earnings || 0);
+                  const gHours = Number(g.playtimeHours || 0);
+                  const gMins = Number(g.totalPlayMinutes ?? Math.round(gHours * 60));
                   const gPlays = Number(g.totalPlays || 0);
-                  const perPlayAvg =
-                    g.avgEarningPerPlay !== undefined
-                      ? Number(g.avgEarningPerPlay)
-                      : gPlays > 0
-                      ? gEarnings / gPlays
-                      : 0;
+                  const minsPerPlay = gPlays > 0 ? gMins / gPlays : 0;
                   const diffPct =
-                    averageRevenueOfGame > 0
-                      ? Math.round(((gEarnings - averageRevenueOfGame) / averageRevenueOfGame) * 100)
+                    averagePlaytimeOfGame > 0
+                      ? Math.round(((gHours - averagePlaytimeOfGame) / averagePlaytimeOfGame) * 100)
                       : 0;
 
                   return (
@@ -525,13 +534,13 @@ export default function MyGamesPage() {
                         {gPlays.toLocaleString()}
                       </td>
                       <td className="px-5 py-2.5 text-right font-mono text-slate-600">
-                        ₹{perPlayAvg.toFixed(3)} / play
+                        {minsPerPlay.toFixed(1)} min / play
                       </td>
-                      <td className="px-5 py-2.5 text-right font-mono font-bold text-emerald-700">
-                        ₹{gEarnings.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      <td className="px-5 py-2.5 text-right font-mono font-bold text-indigo-700">
+                        {gHours.toFixed(1)} hrs
                       </td>
                       <td className="px-5 py-2.5 text-right font-mono text-[11px]">
-                        {averageRevenueOfGame === 0 ? (
+                        {averagePlaytimeOfGame === 0 ? (
                           <span className="text-slate-400">—</span>
                         ) : diffPct >= 0 ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
@@ -551,11 +560,6 @@ export default function MyGamesPage() {
           </div>
         </div>
       )}
-
-      {/* Developer Portal Sponsored Hardware & Tools Display Banner */}
-      <div className="w-full">
-        <WebAdBanner placement="CATEGORY_BANNER" />
-      </div>
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
@@ -611,8 +615,11 @@ export default function MyGamesPage() {
                   {/* Top Thumbnail Header */}
                   <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
                     <img
-                      src={game.thumbnailUrl}
+                      src={game.thumbnailUrl || '/images/placeholders/thumb.png'}
                       alt={game.title}
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                      }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
 
@@ -622,12 +629,22 @@ export default function MyGamesPage() {
                         className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border shadow-xs ${
                           game.status === 'PUBLISHED'
                             ? 'bg-emerald-600 text-white border-emerald-500'
-                            : game.status === 'QA_TESTING'
+                            : game.status === 'UNPUBLISHED'
+                            ? 'bg-amber-600 text-white border-amber-500'
+                            : game.status === 'REJECTED' || game.status === 'QUARANTINED'
+                            ? 'bg-rose-600 text-white border-rose-500'
+                            : game.status === 'QA_TESTING' || game.status === 'CHANGES_REQUESTED'
                             ? 'bg-amber-600 text-white border-amber-500'
                             : 'bg-slate-800 text-white border-slate-700'
                         }`}
                       >
-                        {game.status === 'PUBLISHED' ? 'Live on CDN' : game.status}
+                        {game.status === 'PUBLISHED'
+                          ? 'Live on CDN'
+                          : game.status === 'UNPUBLISHED'
+                          ? 'Paused by Admin'
+                          : game.status === 'REJECTED'
+                          ? 'Rejected • Re-upload'
+                          : game.status}
                       </span>
 
                       {game.currentVersionId && (
@@ -670,22 +687,22 @@ export default function MyGamesPage() {
                         </span>
                         <div className="font-heading font-bold text-base text-cyan-700 flex items-center justify-center gap-1">
                           <Clock className="w-3.5 h-3.5" />
-                          <span>{game.playtimeHours ?? 12.4}h</span>
+                          <span>{game.playtimeHours ?? 0}h</span>
                         </div>
                         <span className="text-[10px] text-slate-400 block font-mono">
-                          {game.totalPlayMinutes ?? 744}m total
+                          {game.totalPlayMinutes ?? 0}m total
                         </span>
                       </div>
 
                       <div className="space-y-0.5 border-x border-slate-200 px-1">
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                          In-Game Ad Revenue
+                          Verified Plays
                         </span>
-                        <div className="font-heading font-bold text-base text-emerald-600 font-mono">
-                          ₹{Number(game.earnings ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        <div className="font-heading font-bold text-base text-indigo-600 font-mono">
+                          {(game.totalPlays || 0).toLocaleString()}
                         </div>
-                        <span className="text-[10px] text-emerald-700 font-medium block font-mono">
-                          Avg ₹{(game.avgEarningPerPlay ?? (game.totalPlays > 0 ? Number(game.earnings || 0) / game.totalPlays : 0)).toFixed(3)}/play
+                        <span className="text-[10px] text-indigo-700 font-medium block font-mono">
+                          {game.totalPlays > 0 ? ((game.totalPlayMinutes ?? 0) / game.totalPlays).toFixed(1) : '0.0'}m / session
                         </span>
                       </div>
 
@@ -695,10 +712,10 @@ export default function MyGamesPage() {
                         </span>
                         <div className="font-heading font-bold text-base text-amber-600 flex items-center justify-center gap-1">
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                          <span>{(game.rating || 4.8).toFixed(1)}</span>
+                          <span>{Number(game.rating || 0).toFixed(1)}</span>
                         </div>
                         <span className="text-[10px] text-slate-500 block">
-                          {(game.totalPlays || 0).toLocaleString()} plays
+                          v{game.versionCount || 1} Build
                         </span>
                       </div>
                     </div>

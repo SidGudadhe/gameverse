@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/security/middleware';
+import { isSafePathSegment } from '@/lib/security';
 import { gvDb } from '@/lib/database';
 import { gameverseStorage } from '@/lib/storage';
 import { scanAndValidateGameZip, buildGameFileManifest } from '@/lib/storage/scanner';
@@ -11,10 +12,13 @@ export async function POST(req: NextRequest) {
     if (errorResponse) return errorResponse;
     if (!user) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
-    const body = await req.json();
-    const { sessionId, gameId, versionNumber, entryPoint } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { sessionId, gameId, versionNumber, entryPoint } = body as Record<string, any>;
 
-    if (!sessionId) {
+    if (!sessionId || typeof sessionId !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Missing sessionId parameter.' },
         { status: 400 }
@@ -29,11 +33,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (session.developerId !== user.userId && user.role !== 'ADMIN') {
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    if (session.developerId !== user.userId && !isAdmin) {
       return NextResponse.json(
         { success: false, error: 'Access denied: upload session belongs to another studio.' },
         { status: 403 }
       );
+    }
+
+    const targetGameId = typeof gameId === 'string' && gameId.trim() ? gameId.trim() : session.gameId;
+    if (!isSafePathSegment(targetGameId)) {
+      return NextResponse.json({ success: false, error: 'Invalid target gameId.' }, { status: 400 });
+    }
+    const existingTargetGame = gvDb.getGameById(targetGameId);
+    if (existingTargetGame && existingTargetGame.developerId !== user.userId && !isAdmin) {
+      return NextResponse.json(
+        { success: false, error: 'Access denied: target game belongs to another studio.' },
+        { status: 403 }
+      );
+    }
+
+    const safeVersion = typeof versionNumber === 'string' && versionNumber.trim() ? versionNumber.trim() : '1.0.0';
+    if (!isSafePathSegment(safeVersion)) {
+      return NextResponse.json({ success: false, error: 'Invalid versionNumber format.' }, { status: 400 });
     }
 
     // Check expiration
@@ -88,8 +110,6 @@ export async function POST(req: NextRequest) {
     }
 
     // Target version identifier
-    const targetGameId = gameId || session.gameId;
-    const safeVersion = (versionNumber || '1.0.0').trim();
     const versionId = `ver-${targetGameId.replace(/^game-/, '')}-${safeVersion.replace(/\./g, '_')}`;
     const storagePrefix = `games/${targetGameId}/versions/${safeVersion}`;
 
@@ -147,9 +167,9 @@ export async function POST(req: NextRequest) {
         suspiciousFilesDetected: scanResult.suspiciousFilesDetected,
       },
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Upload processing worker error: ${err.message}` },
+      { success: false, error: 'Upload processing worker error.' },
       { status: 500 }
     );
   }

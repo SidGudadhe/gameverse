@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { execSync } from 'child_process';
-import os from 'os';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\//g, '&#x2F;');
+}
 
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin || 'http://localhost:3000';
+  const portalParam = (req.nextUrl.searchParams.get('portal') || 'PLAYER').toUpperCase();
+  const portal: 'PLAYER' | 'DEVELOPER' = portalParam === 'DEVELOPER' ? 'DEVELOPER' : 'PLAYER';
   const clientId = process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 
   // Only redirect to live Google OAuth if a real, verified Google Client ID from Google Cloud Console is configured
@@ -14,30 +24,34 @@ export async function GET(req: NextRequest) {
     !clientId?.includes('placeholder') &&
     /^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId || '');
 
+  const isProdRuntime = process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true';
+
   if (isRealGoogleClientId && process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
     const redirectUri = `${origin}/api/auth/google/callback`;
     const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(
       clientId!
     )}&redirect_uri=${encodeURIComponent(
       redirectUri
-    )}&response_type=code&scope=openid%20email%20profile&prompt=select_account`;
+    )}&response_type=code&scope=openid%20email%20profile&prompt=select_account&state=${encodeURIComponent(portal)}`;
     return NextResponse.redirect(googleAuthUrl);
   }
 
-  // Local development / zero-config mode:
-  // Render authentic Google Identity Services Account Chooser directly in the popup
-  let detectedEmail = 'sidprojects96@gmail.com';
-  let detectedName = 'Sid Gudadhe';
+  if (isProdRuntime) {
+    return new NextResponse(
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Google Sign-In Unavailable</title></head><body><p>Google OAuth is not configured on this server.</p></body></html>`,
+      {
+        status: 503,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        },
+      }
+    );
+  }
 
-  try {
-    const gitEmail = execSync('git config user.email', { encoding: 'utf8', timeout: 1500 }).trim();
-    if (gitEmail && gitEmail.includes('@')) detectedEmail = gitEmail;
-  } catch {}
-
-  try {
-    const gitName = execSync('git config user.name', { encoding: 'utf8', timeout: 1500 }).trim();
-    if (gitName) detectedName = gitName === 'SidGudadhe' ? 'Sid Gudadhe' : gitName;
-  } catch {}
+  // Test / local dev sandbox chooser (no local git config or OS identity inspection)
+  const detectedEmail = 'sidprojects96@gmail.com';
+  const detectedName = 'Sid Gudadhe';
 
   const initials = detectedName
     .split(' ')
@@ -45,6 +59,10 @@ export async function GET(req: NextRequest) {
     .join('')
     .substring(0, 2)
     .toUpperCase();
+
+  const safeEmail = escapeHtml(detectedEmail);
+  const safeName = escapeHtml(detectedName);
+  const safeInitials = escapeHtml(initials);
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -186,13 +204,12 @@ export async function GET(req: NextRequest) {
     <h1>Choose an account</h1>
     <p class="subtitle">to continue to <strong>GameVerse</strong></p>
 
-    <!-- Real Account Card: Zero typing, 1-Click to authenticate -->
-    <div class="account-item" id="account-card" onclick="authenticate('${detectedEmail}', '${detectedName}')">
-      <div class="avatar">${initials}</div>
+    <div class="account-item" id="account-card" data-email="${safeEmail}" data-name="${safeName}">
+      <div class="avatar">${safeInitials}</div>
       <div class="details">
-        <div class="name">${detectedName}</div>
-        <div class="email">${detectedEmail}</div>
-        <div class="badge">● Active account on this device</div>
+        <div class="name">${safeName}</div>
+        <div class="email">${safeEmail}</div>
+        <div class="badge">● Active sandbox test account</div>
       </div>
     </div>
 
@@ -201,11 +218,19 @@ export async function GET(req: NextRequest) {
     </div>
 
     <p class="footer-note">
-      To continue, Google will share your name, email address, and profile picture with GameVerse. Before using this app, review GameVerse's <a href="/legal/terms" target="_blank">Terms of Service</a> and <a href="/legal/privacy" target="_blank">Privacy Policy</a>.
+      To continue, Google will share your name, email address, and profile picture with GameVerse. Before using this app, review GameVerse's <a href="/terms" target="_blank">Terms of Service</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.
     </p>
   </div>
 
   <script>
+    (function() {
+      var card = document.getElementById('account-card');
+      if (!card) return;
+      card.addEventListener('click', function() {
+        authenticate(card.getAttribute('data-email'), card.getAttribute('data-name'));
+      });
+    })();
+
     async function authenticate(email, name) {
       document.getElementById('status').style.display = 'block';
       document.getElementById('account-card').style.pointerEvents = 'none';
@@ -215,7 +240,7 @@ export async function GET(req: NextRequest) {
         const res = await fetch('/api/auth/google', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email, name: name })
+          body: JSON.stringify({ email: email, name: name, portal: ${JSON.stringify(portal)} })
         });
         const data = await res.json();
 
@@ -249,6 +274,10 @@ export async function GET(req: NextRequest) {
 
   return new NextResponse(html, {
     status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }

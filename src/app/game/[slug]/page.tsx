@@ -115,8 +115,8 @@ export default function GamePage({ params }: GamePageProps) {
     defaultMood = 'RELAX_PUZZLE';
   }
 
-  // Generate opaque creator referral token
-  const referralToken = `cr_${game.developerId.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8)}`;
+  // Player share dialog uses clean game link unless a verified campaign link is shared
+  const referralToken = '';
   const isNonVeg = game.mainCategory === 'NON_VEG';
 
   // Fetch right-side suggested games strictly aligned with the current game's mainCategory
@@ -191,10 +191,10 @@ export default function GamePage({ params }: GamePageProps) {
                 <span>•</span>
                 <div className="flex items-center gap-1 text-amber-500 font-semibold">
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                  <span>{game.rating.toFixed(1)}</span>
+                  <span>{Number(game.rating || 0).toFixed(1)}</span>
                 </div>
                 <span>•</span>
-                <span>{(game.totalPlays / 1000).toFixed(1)}k Plays</span>
+                <span>{((game.totalPlays || 0) / 1000).toFixed(1)}k Plays</span>
               </div>
             </div>
 
@@ -365,7 +365,7 @@ export default function GamePage({ params }: GamePageProps) {
                     </span>
                     <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500 text-white font-black text-[9px] shadow-xs">
                       <Star className="w-2.5 h-2.5 fill-white text-white" />
-                      <span>{sg.rating.toFixed(1)}</span>
+                      <span>{Number(sg.rating || 0).toFixed(1)}</span>
                     </div>
                   </div>
 

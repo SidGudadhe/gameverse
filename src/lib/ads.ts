@@ -1,4 +1,4 @@
-import { AdFormat, AdImpression } from '../types';
+import { AdFormat } from '../types';
 import { gvDb } from './database';
 
 export const AD_RATES: Record<AdFormat, { ecpm: number; ratePerImpression: number }> = {
@@ -278,7 +278,8 @@ export function checkAdEligibility(params: {
   hasUsedRevive?: boolean;
   trigger?: 'restart' | 'next_level' | 'game_over' | 'periodic' | 'manual' | string;
 }): { eligible: boolean; cooldownRemainingSeconds: number; reason?: string; isUnskippable?: boolean } {
-  const { sessionToken, format, activeSeconds = 0, isIvt = false, isRestart, isNextLevel, hasUsedRevive, trigger } = params;
+  const { sessionToken, format, activeSeconds: rawActiveSeconds = 0, isIvt = false, isRestart, isNextLevel, hasUsedRevive, trigger } = params;
+  const activeSeconds = Number.isFinite(rawActiveSeconds) && rawActiveSeconds >= 0 ? rawActiveSeconds : 0;
 
   if (isIvt) {
     return {
@@ -355,15 +356,14 @@ export function checkAdEligibility(params: {
           }s.`,
         };
       }
-    } else {
-      if (activeSeconds < AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS) {
-        const remaining = AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS - activeSeconds;
-        return {
-          eligible: false,
-          cooldownRemainingSeconds: remaining,
-          reason: `Minimum active playtime not reached for interstitial (${activeSeconds}s / ${AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS}s).`,
-        };
-      }
+    }
+    if (activeSeconds < AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS) {
+      const remaining = AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS - activeSeconds;
+      return {
+        eligible: false,
+        cooldownRemainingSeconds: remaining,
+        reason: `Minimum active playtime not reached for interstitial (${activeSeconds}s / ${AD_CONFIG.INTERSTITIAL_COOLDOWN_SECONDS}s).`,
+      };
     }
 
     return {

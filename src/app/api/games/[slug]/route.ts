@@ -57,9 +57,9 @@ export async function GET(req: NextRequest, { params }: { params: { slug: string
       rights,
       relatedGames,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to fetch game details: ${err.message}` },
+      { success: false, error: 'Failed to fetch game details.' },
       { status: 500 }
     );
   }

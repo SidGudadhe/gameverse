@@ -2,9 +2,13 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST as loginRoute } from '../src/app/api/auth/login/route';
 import { POST as signupRoute } from '../src/app/api/auth/signup/route';
+import { POST as logoutRoute } from '../src/app/api/auth/logout/route';
+import { POST as verify2FaRoute } from '../src/app/api/auth/2fa/verify/route';
+import { GET as meRoute } from '../src/app/api/auth/me/route';
+import { GET as adminDevelopersRoute } from '../src/app/api/admin/developers/route';
 import { middleware } from '../src/middleware';
 import { gvDb } from '../src/lib/database';
-import { hashPassword } from '../src/lib/auth';
+import { generateToken, hashPassword } from '../src/lib/auth';
 
 describe('Three Separate Role Websites & Dedicated Auth Portals Isolation', () => {
   const testPassword = 'Password123!';
@@ -272,25 +276,25 @@ describe('Three Separate Role Websites & Dedicated Auth Portals Isolation', () =
   // =========================================================================
   // 4. MIDDLEWARE SUBDOMAIN & ROUTE ISOLATION
   // =========================================================================
-  it('9. should allow open access to /admin/auth/login and /developer/auth/login without redirecting to player login', () => {
+  it('9. should allow open access to /admin/auth/login and /developer/auth/login without redirecting to player login', async () => {
     // Unauthenticated request to /admin/auth/login
     const adminAuthReq = new NextRequest('http://localhost:3000/admin/auth/login');
-    const adminAuthRes = middleware(adminAuthReq);
+    const adminAuthRes = await middleware(adminAuthReq);
     // Should NOT redirect (status should be 200 / next)
     expect(adminAuthRes.status).toBe(200);
 
     // Unauthenticated request to /developer/auth/login
     const devAuthReq = new NextRequest('http://localhost:3000/developer/auth/login');
-    const devAuthRes = middleware(devAuthReq);
+    const devAuthRes = await middleware(devAuthReq);
     expect(devAuthRes.status).toBe(200);
   });
 
-  it('10. should rewrite subdomain /auth/login to dedicated portal login', () => {
+  it('10. should rewrite subdomain /auth/login to dedicated portal login', async () => {
     // Request to admin.gameverse.com/auth/login
     const adminSubReq = new NextRequest('http://admin.gameverse.com/auth/login', {
       headers: { host: 'admin.gameverse.com' },
     });
-    const adminSubRes = middleware(adminSubReq);
+    const adminSubRes = await middleware(adminSubReq);
     const adminRewrite = adminSubRes.headers.get('x-middleware-rewrite');
     expect(adminRewrite).toContain('/admin/auth/login');
 
@@ -298,8 +302,147 @@ describe('Three Separate Role Websites & Dedicated Auth Portals Isolation', () =
     const devSubReq = new NextRequest('http://studio.gameverse.com/auth/login', {
       headers: { host: 'studio.gameverse.com' },
     });
-    const devSubRes = middleware(devSubReq);
+    const devSubRes = await middleware(devSubReq);
     const devRewrite = devSubRes.headers.get('x-middleware-rewrite');
     expect(devRewrite).toContain('/developer/auth/login');
+  });
+
+  // =========================================================================
+  // 5. COEXISTING SESSIONS (/admin/developers extractAuth & Scoped Logout)
+  // =========================================================================
+  it('11. should resolve ADMIN cookie cleanly on /admin/developers & /api/admin/developers even when developer session cookie coexists', async () => {
+    const adminUser = gvDb.findUserByEmail(adminEmail, 'ADMIN')!;
+    const devUser = gvDb.findUserByEmail(devEmail, 'DEVELOPER')!;
+
+    const adminToken = generateToken({
+      userId: adminUser.id,
+      email: adminUser.email,
+      role: 'ADMIN',
+      name: adminUser.name,
+    });
+    const devToken = generateToken({
+      userId: devUser.id,
+      email: devUser.email,
+      role: 'DEVELOPER',
+      name: devUser.name,
+    });
+
+    const mixedCookieHeader = `gameverse_developer_session=${devToken}; gameverse_admin_session=${adminToken}`;
+
+    // Previously failed with 403 because referer "/admin/developers" matched substring "/developer"
+    const devsRes = await adminDevelopersRoute(
+      new NextRequest('http://localhost:3000/api/admin/developers', {
+        headers: {
+          cookie: mixedCookieHeader,
+          referer: 'http://localhost:3000/admin/developers',
+        },
+      })
+    );
+    expect(devsRes.status).toBe(200);
+    const devsData = await devsRes.json();
+    expect(devsData.success).toBe(true);
+
+    // Verify /api/auth/me?portal=ADMIN from /admin/developers returns ADMIN, not DEVELOPER
+    const meAdminRes = await meRoute(
+      new NextRequest('http://localhost:3000/api/auth/me?portal=ADMIN', {
+        headers: {
+          cookie: mixedCookieHeader,
+          referer: 'http://localhost:3000/admin/developers',
+        },
+      })
+    );
+    expect(meAdminRes.status).toBe(200);
+    expect((await meAdminRes.json()).user.role).toBe('ADMIN');
+
+    // Verify /api/auth/me?portal=DEVELOPER from /developer returns DEVELOPER simultaneously
+    const meDevRes = await meRoute(
+      new NextRequest('http://localhost:3000/api/auth/me?portal=DEVELOPER', {
+        headers: {
+          cookie: mixedCookieHeader,
+          referer: 'http://localhost:3000/developer',
+        },
+      })
+    );
+    expect(meDevRes.status).toBe(200);
+    expect((await meDevRes.json()).user.role).toBe('DEVELOPER');
+  });
+
+  it('12. should set and clear session cookies scoped per portal (login, 2fa/verify, and logout never overwrite/delete other portals)', async () => {
+    const devLoginRes = await loginRoute(
+      new NextRequest('http://localhost:3000/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: devEmail,
+          password: testPassword,
+          portal: 'DEVELOPER',
+        }),
+      })
+    );
+    expect(devLoginRes.status).toBe(200);
+    expect(devLoginRes.cookies.get('gameverse_developer_session')).toBeDefined();
+    expect(devLoginRes.cookies.get('gameverse_session')).toBeUndefined();
+    expect(devLoginRes.cookies.get('gameverse_admin_session')).toBeUndefined();
+
+    // Admin 2FA verification should set gameverse_admin_session without overwriting gameverse_session
+    const adminUser = gvDb.findUserByEmail(adminEmail, 'ADMIN')!;
+    const tempToken = generateToken({
+      userId: adminUser.id,
+      email: adminUser.email,
+      role: 'ADMIN',
+      name: adminUser.name,
+    });
+    const twoFaRes = await verify2FaRoute(
+      new NextRequest('http://localhost:3000/api/auth/2fa/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tempToken, code: '123456' }),
+      })
+    );
+    expect(twoFaRes.status).toBe(200);
+    expect(twoFaRes.cookies.get('gameverse_admin_session')).toBeDefined();
+    expect(twoFaRes.cookies.get('gameverse_developer_session')).toBeUndefined();
+    expect(twoFaRes.cookies.get('gameverse_session')).toBeUndefined();
+
+    // Scoped Developer logout clears ONLY gameverse_developer_session
+    const devLogoutRes = await logoutRoute(
+      new NextRequest('http://localhost:3000/api/auth/logout?portal=DEVELOPER', {
+        method: 'POST',
+      })
+    );
+    const devLogoutCookies = devLogoutRes.headers.get('set-cookie') || '';
+    expect(devLogoutCookies).toContain('gameverse_developer_session=;');
+    expect(devLogoutCookies).not.toContain('gameverse_admin_session=;');
+    expect(devLogoutCookies).not.toContain('gameverse_session=;');
+
+    // Scoped Admin logout clears ONLY gameverse_admin_session
+    const admLogoutRes = await logoutRoute(
+      new NextRequest('http://localhost:3000/api/auth/logout?portal=ADMIN', {
+        method: 'POST',
+      })
+    );
+    const admLogoutCookies = admLogoutRes.headers.get('set-cookie') || '';
+    expect(admLogoutCookies).toContain('gameverse_admin_session=;');
+    expect(admLogoutCookies).not.toContain('gameverse_developer_session=;');
+    expect(admLogoutCookies).not.toContain('gameverse_session=;');
+  });
+
+  it('13. should never expose ADMIN or DEVELOPER session on Player /api/auth/me?portal=PLAYER', async () => {
+    const adminUser = gvDb.findUserByEmail(adminEmail, 'ADMIN')!;
+    const adminToken = generateToken({
+      userId: adminUser.id,
+      email: adminUser.email,
+      role: 'ADMIN',
+      name: adminUser.name,
+    });
+
+    const playerMeRes = await meRoute(
+      new NextRequest('http://localhost:3000/api/auth/me?portal=PLAYER', {
+        headers: {
+          cookie: `gameverse_session=${adminToken}`,
+        },
+      })
+    );
+    expect(playerMeRes.status).toBe(401);
   });
 });

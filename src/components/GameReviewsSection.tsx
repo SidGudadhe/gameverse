@@ -29,6 +29,7 @@ export default function GameReviewsSection({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [voteFeedback, setVoteFeedback] = useState<string | null>(null);
 
   const fetchReviews = async () => {
     try {
@@ -37,7 +38,7 @@ export default function GameReviewsSection({
       if (res.ok) {
         const data = await res.json();
         setReviews(data.reviews || []);
-        if (data.averageRating) setAverageRating(data.averageRating);
+        if (typeof data.averageRating === 'number') setAverageRating(data.averageRating);
         setTotalReviews(data.totalReviews || 0);
         if (data.breakdown) setBreakdown(data.breakdown);
       }
@@ -89,20 +90,25 @@ export default function GameReviewsSection({
   };
 
   const handleVoteHelpful = async (reviewId: string) => {
+    setVoteFeedback(null);
     try {
       const res = await fetch(`/api/games/${gameSlug}/reviews/${reviewId}/helpful`, {
         method: 'POST',
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const data = await res.json();
         setReviews((prev) =>
           prev.map((r) =>
             r.id === reviewId ? { ...r, helpfulCount: data.helpfulCount } : r
           )
         );
+      } else {
+        setVoteFeedback(data.error || 'Please sign in as a player to upvote helpful reviews.');
+        setTimeout(() => setVoteFeedback(null), 4000);
       }
-    } catch (e) {
-      // Non-blocking
+    } catch {
+      setVoteFeedback('Could not update helpful vote. Please try again.');
+      setTimeout(() => setVoteFeedback(null), 4000);
     }
   };
 
@@ -217,6 +223,12 @@ export default function GameReviewsSection({
 
       {/* Reviews List */}
       <div className="space-y-4">
+        {/* Empty state or review cards */}
+        {voteFeedback && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl">
+            {voteFeedback}
+          </p>
+        )}
         {loading ? (
           <p className="text-xs text-slate-400 py-6 text-center">Loading reviews...</p>
         ) : reviews.length === 0 ? (

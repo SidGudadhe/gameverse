@@ -35,6 +35,11 @@ export interface DataExportPackage {
     playHistory: any[];
     reviewsCount: number;
     reviews: any[];
+    payoutMethods?: any[];
+    payoutRequests?: any[];
+    wallet?: any | null;
+    gameWins?: any[];
+    gameRequests?: any[];
   };
   creatorData?: {
     gamesCount: number;
@@ -60,6 +65,11 @@ export function exportUserData(userId: string): DataExportPackage {
   const favorites = gvDb.getPlayerFavorites(userId);
   const playHistory = gvDb.getPlayerHistory(userId);
   const reviews = gvDb.state.reviews.filter((r) => r.userId === userId);
+  const payoutMethods = gvDb.getPlayerPayoutMethods(userId);
+  const payoutRequests = gvDb.getPlayerPayoutRequests(userId);
+  const wallet = (gvDb.state.playerWallets || []).find((w) => w.userId === userId) || null;
+  const gameWins = gvDb.getPlayerGameWins(userId);
+  const gameRequests = gvDb.getGameRequests(userId);
 
   // If creator, fetch developer assets
   let creatorData: DataExportPackage['creatorData'] | undefined;
@@ -143,6 +153,11 @@ export function exportUserData(userId: string): DataExportPackage {
       playHistory,
       reviewsCount: reviews.length,
       reviews,
+      payoutMethods,
+      payoutRequests,
+      wallet,
+      gameWins,
+      gameRequests,
     },
     creatorData,
     auditHistory: auditLogs,
@@ -165,11 +180,13 @@ export function eraseUserData(
   const anonymizedSuffix = crypto.randomBytes(4).toString('hex');
   const originalEmail = user.email;
 
-  // 1. Anonymize user record
-  user.name = 'Anonymized Player';
+  // 1. Anonymize & deactivate user record and revoke active JWT sessions
+  user.name = user.role === 'PLAYER' ? 'Anonymized Player' : 'Anonymized User';
   user.email = `erased-${anonymizedSuffix}@privacy.gameverse.local`;
   user.passwordHash = 'ERASED_ACCOUNT_DEACTIVATED';
   user.twoFactorEnabled = false;
+  user.deletedAt = new Date().toISOString();
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
   delete user.twoFactorSecret;
   delete user.avatarUrl;
 
@@ -191,9 +208,45 @@ export function eraseUserData(
     };
   }
 
-  // 3. Wipe personal favorites and play history
+  // 3. Wipe personal favorites, play history, payout methods, wallet, requests & studio banking PII
   gvDb.state.favorites = gvDb.state.favorites.filter((f) => f.userId !== userId);
   gvDb.state.playHistory = gvDb.state.playHistory.filter((h) => h.userId !== userId);
+  if (gvDb.state.playerPayoutMethods) {
+    gvDb.state.playerPayoutMethods = gvDb.state.playerPayoutMethods.filter((m) => m.userId !== userId);
+  }
+  if (gvDb.state.playerWallets) {
+    gvDb.state.playerWallets = gvDb.state.playerWallets.filter((w) => w.userId !== userId);
+  }
+  if (gvDb.state.playerPayoutRequests) {
+    gvDb.state.playerPayoutRequests.forEach((req) => {
+      if (req.userId === userId) {
+        req.accountDetails = '[REDACTED_ERASURE]';
+        req.beneficiaryName = undefined;
+        req.note = undefined;
+      }
+    });
+  }
+  if (gvDb.state.gameRequests) {
+    gvDb.state.gameRequests = gvDb.state.gameRequests.filter((r) => r.userId !== userId);
+  }
+  if (gvDb.state.developerSettings) {
+    gvDb.state.developerSettings = gvDb.state.developerSettings.filter((s) => s.userId !== userId);
+  }
+  if (gvDb.state.sessions) {
+    gvDb.state.sessions.forEach((s) => {
+      if (s.playerId === userId) {
+        s.playerId = undefined;
+      }
+    });
+  }
+  if (gvDb.state.gameWins) {
+    gvDb.state.gameWins.forEach((w) => {
+      if (w.userId === userId) {
+        w.userId = 'ANONYMIZED_USER';
+        w.ipHash = undefined;
+      }
+    });
+  }
 
   // 4. Pseudonymize reviews: preserve game review ratings & commentary for public game integrity,
   // but detach user identity completely
@@ -227,7 +280,7 @@ export function eraseUserData(
     },
   });
 
-  gvDb.persistState();
+  gvDb.persistState(true);
 
   return {
     success: true,

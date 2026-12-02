@@ -1,7 +1,7 @@
 'use client';
 
-// GoogleOneTap disabled to ensure ZERO unprompted login popups on player website.
-// Login or signup modals ONLY appear when user explicitly clicks "Log in" or "Join Free".
+// GoogleOneTap disabled to ensure zero unprompted login popups on the player website.
+
 export default function GoogleOneTap() {
   return null;
 }

@@ -12,14 +12,16 @@ export async function GET(req: NextRequest) {
 
     const url = new URL(req.url);
     const runBenchmark = url.searchParams.get('runBenchmark') === 'true';
-    const benchmarkConcurrency = Math.min(
-      parseInt(url.searchParams.get('concurrency') || '100', 10),
-      1000
-    );
-    const benchmarkRequests = Math.min(
-      parseInt(url.searchParams.get('requests') || '500', 10),
-      5000
-    );
+    const parsedConcurrency = Number.parseInt(url.searchParams.get('concurrency') || '100', 10);
+    const benchmarkConcurrency =
+      Number.isFinite(parsedConcurrency) && parsedConcurrency >= 1
+        ? Math.min(parsedConcurrency, 1000)
+        : 100;
+    const parsedRequests = Number.parseInt(url.searchParams.get('requests') || '500', 10);
+    const benchmarkRequests =
+      Number.isFinite(parsedRequests) && parsedRequests >= 1
+        ? Math.min(parsedRequests, 5000)
+        : 500;
 
     const mem = process.memoryUsage();
     const indexStats = globalIndexEngine.getIndexStats();
@@ -56,9 +58,9 @@ export async function GET(req: NextRequest) {
       cacheProfiles: CACHE_PROFILES,
       benchmark: benchmarkResult,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Performance audit failed: ${err.message}` },
+      { success: false, error: 'Performance audit failed.' },
       { status: 500 }
     );
   }

@@ -12,19 +12,28 @@ export default function DeveloperSupportPage() {
   const [category, setCategory] = useState<'PUBLISHING' | 'MONETIZATION' | 'TECHNICAL' | 'GENERAL'>('TECHNICAL');
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tickets, setTickets] = useState<any[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(true);
 
   useEffect(() => {
     fetch('/api/developer/support')
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to load support history.');
+        }
+        return data;
+      })
       .then((data) => {
         if (data && Array.isArray(data.data)) {
           setTickets(data.data);
         }
       })
-      .catch(() => {})
+      .catch((err: any) => {
+        setErrorMsg(err?.message || 'Unable to load support history right now.');
+      })
       .finally(() => setLoadingTickets(false));
   }, []);
 
@@ -32,6 +41,7 @@ export default function DeveloperSupportPage() {
     e.preventDefault();
     setLoading(true);
     setSubmitted(false);
+    setErrorMsg(null);
 
     try {
       const res = await fetch('/api/developer/support', {
@@ -40,31 +50,24 @@ export default function DeveloperSupportPage() {
         body: JSON.stringify({ subject, category, message }),
       });
 
-      const data = await res.json();
-      setLoading(false);
+      const data = await res.json().catch(() => ({}));
 
-      if (res.ok) {
-        setTickets([data.data, ...tickets]);
-        setSubject('');
-        setMessage('');
-        setSubmitted(true);
-        setTimeout(() => setSubmitted(false), 4000);
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Could not submit your support ticket. Please try again.');
+        return;
       }
-    } catch {
-      setLoading(false);
-      // Fallback local update
-      const newTkt = {
-        id: `tkt-${Date.now()}`,
-        subject,
-        category,
-        message,
-        status: 'OPEN' as const,
-        createdAt: new Date().toISOString(),
-      };
-      setTickets([newTkt, ...tickets]);
+
+      if (data.data) {
+        setTickets((prev) => [data.data, ...prev]);
+      }
       setSubject('');
       setMessage('');
       setSubmitted(true);
+      setTimeout(() => setSubmitted(false), 4000);
+    } catch {
+      setErrorMsg('Network error while submitting support ticket. Please check your connection and retry.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -82,6 +85,13 @@ export default function DeveloperSupportPage() {
           </p>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {submitted && (
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
@@ -109,7 +119,7 @@ export default function DeveloperSupportPage() {
                 >
                   <option value="TECHNICAL">Technical (Sandbox / Audio / Controls)</option>
                   <option value="PUBLISHING">Publishing & QA Review Status</option>
-                  <option value="MONETIZATION">Monetization & Payout Inquiries</option>
+                  <option value="MONETIZATION">Studio Account & Ledger Support</option>
                   <option value="GENERAL">General Developer Question</option>
                 </select>
               </div>
@@ -198,21 +208,21 @@ export default function DeveloperSupportPage() {
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
                 <div className="font-semibold text-slate-900">What are the archive upload limits?</div>
                 <p className="text-slate-600 text-[11px]">
-                  Maximum compressed size is 50 MB (250 MB decompressed). The root directory must contain index.html.
+                  Maximum compressed size is 100 MB (350 MB decompressed). The root directory must contain index.html.
                 </p>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
-                <div className="font-semibold text-slate-900">How is net creator revenue calculated?</div>
+                <div className="font-semibold text-slate-900">How can I test my uploaded ZIP build before publishing?</div>
                 <p className="text-slate-600 text-[11px]">
-                  Net revenue equals gross ad earnings minus direct network transaction fees and invalid-traffic deductions.
+                  Every uploaded build gets a dedicated Sandbox Test URL on your My Games page so you can verify viewport sizing, controls, and SDK handshakes immediately.
                 </p>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
-                <div className="font-semibold text-slate-900">When are payouts disbursed?</div>
+                <div className="font-semibold text-slate-900">What happens when an admin requests build updates?</div>
                 <p className="text-slate-600 text-[11px]">
-                  Payouts can be requested directly from your Revenue page to your saved destination once your balance meets the ₹500 minimum (Indian Rupees).
+                  You will receive a change request alert on your Developer Studio Home with a direct link to edit metadata or upload a patched ZIP version.
                 </p>
               </div>
             </div>

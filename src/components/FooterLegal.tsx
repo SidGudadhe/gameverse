@@ -1,30 +1,42 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
-import { useAuth } from '@/context/AuthContext';
 import GameVerseLogo from '@/components/ui/GameVerseLogo';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
 import WebAdBanner from '@/components/ads/WebAdBanner';
 
 export default function FooterLegal() {
-  const pathname = usePathname();
-  const { role } = useAuth();
+  const pathname = usePathname() || '/';
+  const [isDevDomain, setIsDevDomain] = useState(false);
 
-  // Hide footer inside sandboxed game runner iframes
-  if (pathname.startsWith('/sandbox')) {
+  useEffect(() => {
+    const host = window.location.hostname.toLowerCase();
+    if (host.startsWith('studio.') || host.startsWith('dev.')) {
+      setIsDevDomain(true);
+    }
+  }, []);
+
+  // Hide footer inside sandboxed game runner iframes and shared QA play-test pages
+  if (pathname.startsWith('/sandbox') || pathname.startsWith('/play-test')) {
     return null;
   }
 
-  const isDevPortal = pathname.startsWith('/developer');
+  const isDevPortal = pathname.startsWith('/developer') || isDevDomain;
   const isAdminPortal = pathname.startsWith('/admin');
+  const hideFooterAd =
+    isAdminPortal ||
+    pathname.startsWith('/privacy') ||
+    pathname.startsWith('/terms') ||
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/design-system');
 
   return (
     <div className="w-full mt-20">
-      {/* 7. FOOTER DISPLAY AD (Shown on Player and Developer portals, NEVER on Admin) */}
-      {!isAdminPortal && (
+      {/* Footer display ad: shown on Player and public Developer pages only, never Admin/Auth/Legal */}
+      {!hideFooterAd && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-6">
           <WebAdBanner placement="FOOTER_DISPLAY" />
         </div>

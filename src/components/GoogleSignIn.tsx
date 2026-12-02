@@ -94,7 +94,7 @@ export default function GoogleSignIn({
         setLoading(false);
       }
     },
-    [setSession, onSuccess, onError]
+    [setSession, onSuccess, onError, portal]
   );
 
   // Initialize official Google Identity Services only when a real client ID is configured
@@ -233,7 +233,7 @@ export default function GoogleSignIn({
       const top = typeof window !== 'undefined' ? window.screenY + (window.outerHeight - height) / 2 : 100;
 
       const popup = window.open(
-        '/api/auth/google/popup',
+        `/api/auth/google/popup?portal=${encodeURIComponent(portal)}`,
         'GoogleOAuthPopup',
         `width=${width},height=${height},left=${left},top=${top},status=no,menubar=no,toolbar=no`
       );
@@ -321,6 +321,7 @@ export default function GoogleSignIn({
         onClose={() => setShowFallbackChooser(false)}
         onAccountSelect={handleFallbackAccountSelect}
         isLoading={loading}
+        portal={portal}
       />
     </div>
   );

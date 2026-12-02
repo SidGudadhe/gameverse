@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
 import { gvDb } from '@/lib/database';
 import { generateToken } from '@/lib/auth';
+import { checkRateLimit, resetRateLimit } from '@/lib/security/middleware';
 
 const DEFAULT_PASSWORD_HASH = '$2a$10$xwgNcEA.gPkAUr9ig8Tmb.LBWkWxnfHB479NuHg8MgeMwzAbwlxum';
 
 /**
  * Securely verifies a Google ID Token against Google's public tokeninfo endpoint.
- * Validates issuer, expiration, signature, and extracts verified claims.
+ * Validates issuer, expiration, audience, email verification, and extracts verified claims.
  */
 async function verifyGoogleIdToken(token: string): Promise<{
   valid: boolean;
@@ -23,9 +24,13 @@ async function verifyGoogleIdToken(token: string): Promise<{
       const decoded: any = jwt.decode(token);
       if (
         decoded &&
-        decoded.email &&
+        typeof decoded.email === 'string' &&
+        decoded.email.includes('@') &&
         (decoded.iss === 'https://accounts.google.com' || decoded.iss === 'accounts.google.com')
       ) {
+        if (decoded.exp && Number(decoded.exp) <= Math.floor(Date.now() / 1000)) {
+          return { valid: false, error: 'Google ID token verification failed: token expired.' };
+        }
         return {
           valid: true,
           email: decoded.email,
@@ -50,8 +55,16 @@ async function verifyGoogleIdToken(token: string): Promise<{
       const isGoogleIssuer =
         payload.iss === 'accounts.google.com' || payload.iss === 'https://accounts.google.com';
       const isNotExpired = Number(payload.exp) > Math.floor(Date.now() / 1000);
+      const isEmailVerified = payload.email_verified === true || payload.email_verified === 'true';
+      const configuredClientId = (
+        process.env.GOOGLE_CLIENT_ID ||
+        process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+        ''
+      ).trim();
+      const isAudienceValid =
+        !configuredClientId || !payload.aud || payload.aud === configuredClientId;
 
-      if (isGoogleIssuer && isNotExpired && payload.email) {
+      if (isGoogleIssuer && isNotExpired && isEmailVerified && isAudienceValid && payload.email) {
         return {
           valid: true,
           email: payload.email,
@@ -68,6 +81,14 @@ async function verifyGoogleIdToken(token: string): Promise<{
 
 export async function POST(req: NextRequest) {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+  const rateKey = `google_auth_ip_${ip}`;
+  const rateLimit = checkRateLimit(rateKey, 30, 60000);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { success: false, error: 'Too many Google sign-in attempts. Please try again later.' },
+      { status: 429 }
+    );
+  }
 
   let body: any = {};
   try {
@@ -76,14 +97,41 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
+  const portal: 'PLAYER' | 'DEVELOPER' | 'ADMIN' =
+    body?.portal === 'DEVELOPER' || body?.portal === 'ADMIN' ? body.portal : 'PLAYER';
+
+  // Strictly block Google SSO on the Admin Operations Suite (staff must use credentials + 2FA)
+  if (portal === 'ADMIN') {
+    gvDb.logAudit({
+      actorId: typeof body?.email === 'string' ? body.email.trim().toLowerCase() : 'anonymous',
+      actorName: 'Unauthenticated Caller',
+      action: 'GOOGLE_ADMIN_SSO_BLOCKED',
+      targetType: 'AUTH',
+      targetId: 'portal-admin',
+      details: { ip, hasCredential: Boolean(body?.credential || body?.idToken) },
+      ipAddress: ip,
+    });
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'Google SSO is disabled for the Admin Operations Suite. Please sign in with staff credentials and 2FA.',
+      },
+      { status: 403 }
+    );
+  }
+
+  const isTestEnv = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+  const isProdRuntime = process.env.NODE_ENV === 'production' && !process.env.VITEST;
+
   let resolvedEmail = '';
   let resolvedName = '';
-  let resolvedAvatar = 'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=150&auto=format&fit=crop&q=80';
+  let resolvedAvatar =
+    'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=150&auto=format&fit=crop&q=80';
 
   // 1. Cryptographically verify Google Identity Services ID Token / Credential if provided
-  if (body.credential || body.idToken) {
-    const rawToken = body.credential || body.idToken;
-    const tokenVerification = await verifyGoogleIdToken(rawToken);
+  const rawToken = body?.credential || body?.idToken;
+  if (typeof rawToken === 'string' && rawToken.trim()) {
+    const tokenVerification = await verifyGoogleIdToken(rawToken.trim());
 
     if (!tokenVerification.valid) {
       return NextResponse.json(
@@ -95,30 +143,94 @@ export async function POST(req: NextRequest) {
     resolvedEmail = tokenVerification.email!;
     resolvedName = tokenVerification.name || resolvedEmail.split('@')[0];
     if (tokenVerification.picture) resolvedAvatar = tokenVerification.picture;
-  }
-
-  // 2. Direct Google account session sync (from 1-click device chooser)
-  if (!resolvedEmail && body.email) {
+  } else if (isProdRuntime) {
+    // Production strictly requires a verified Google ID token (no passwordless email login)
+    return NextResponse.json(
+      { success: false, error: 'A verified Google ID token (credential) is required.' },
+      { status: 401 }
+    );
+  } else if (typeof body?.email === 'string' && body.email.trim()) {
+    // 2. Test / local dev device-chooser sync (never permitted in production or for ADMIN)
     resolvedEmail = body.email;
-    resolvedName = body.name || body.email.split('@')[0];
-    if (body.avatarUrl) resolvedAvatar = body.avatarUrl;
-  }
-
-  // 3. Fallback for testing suites if empty payload is submitted
-  if (!resolvedEmail) {
+    resolvedName =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name
+        : body.email.split('@')[0];
+    if (typeof body.avatarUrl === 'string' && body.avatarUrl.trim()) {
+      resolvedAvatar = body.avatarUrl;
+    }
+  } else if (isTestEnv) {
+    // 3. Automated test-suite fallback when empty payload is submitted for PLAYER
     resolvedEmail = 'google.gamer@gameverse.com';
     resolvedName = 'Gamer_Google';
+  } else {
+    return NextResponse.json(
+      { success: false, error: 'Google credential or account email is required.' },
+      { status: 400 }
+    );
   }
 
   const normalizedEmail = resolvedEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    return NextResponse.json(
+      { success: false, error: 'Invalid email address from Google account.' },
+      { status: 400 }
+    );
+  }
   const gamerName = resolvedName.trim() || normalizedEmail.split('@')[0];
 
   try {
-    const portal = body.portal === 'DEVELOPER' || body.portal === 'ADMIN' ? body.portal : 'PLAYER';
-    let user = gvDb.findUserByEmail(normalizedEmail);
+    let user = gvDb.findUserByEmailAndRole(normalizedEmail, portal);
 
     if (!user) {
-      // Create new account registered through real Google Auth SSO
+      if (portal === 'PLAYER') {
+        const nonPlayerUser = gvDb.state.users.find(
+          (u) => u.email.trim().toLowerCase() === normalizedEmail && u.role !== 'PLAYER'
+        );
+        if (nonPlayerUser) {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                'This Google account is linked to a non-player portal. Please use your dedicated login.',
+            },
+            { status: 403 }
+          );
+        }
+      } else if (portal === 'DEVELOPER') {
+        const staffUser = gvDb.state.users.find(
+          (u) =>
+            u.email.trim().toLowerCase() === normalizedEmail &&
+            (u.role === 'ADMIN' ||
+              u.role === 'SUPER_ADMIN' ||
+              u.role === 'MODERATOR' ||
+              u.role === 'FINANCE')
+        );
+        if (staffUser) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: 'Access denied: staff accounts cannot sign in via Developer Google SSO.',
+            },
+            { status: 403 }
+          );
+        }
+
+        // Prevent silent in-place PLAYER -> DEVELOPER role escalation without explicit onboarding
+        const existingPlayer = gvDb.findUserByEmailAndRole(normalizedEmail, 'PLAYER');
+        if (existingPlayer) {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                'A Player account exists for this email. Complete Creator Onboarding from your Player session to activate a Developer account.',
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      // Create new account registered through Google Auth SSO for this portal
       const newUserId = `usr-google-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       user = gvDb.createUser({
         id: newUserId,
@@ -148,27 +260,10 @@ export async function POST(req: NextRequest) {
         action: 'USER_REGISTERED_GOOGLE_SSO',
         targetType: 'USER',
         targetId: user.id,
-        details: { provider: 'GOOGLE_AUTH', email: normalizedEmail, role: portal },
+        details: { provider: 'GOOGLE_AUTH', email: normalizedEmail, role: portal, portal },
         ipAddress: ip,
       });
     } else {
-      // Ensure cross-portal role validation
-      if (portal === 'DEVELOPER' && user.role === 'PLAYER') {
-        // Upgrade Player account to Developer if authenticating on Developer Portal
-        const updatedUser = gvDb.updateUser(user.id, { role: 'DEVELOPER', emailVerified: true });
-        if (updatedUser) user = updatedUser;
-      } else if (portal === 'PLAYER' && user.role !== 'PLAYER') {
-        return NextResponse.json(
-          { success: false, error: 'This Google account is linked to a non-player portal. Please use your dedicated login.' },
-          { status: 403 }
-        );
-      } else if (portal === 'ADMIN' && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
-        return NextResponse.json(
-          { success: false, error: 'Access denied: Admin credentials required for Admin Portal.' },
-          { status: 403 }
-        );
-      }
-
       // Update user record with latest verified info
       const updates: any = { emailVerified: true };
       if (resolvedAvatar && (!user.avatarUrl || user.avatarUrl.includes('unsplash'))) {
@@ -193,12 +288,16 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Generate authenticated JWT session
+    resetRateLimit(rateKey);
+
+    // Generate portal-bound authenticated JWT session
     const token = generateToken({
       userId: user.id,
       email: user.email,
       role: user.role,
       name: user.name,
+      portal,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     const response = NextResponse.json({
@@ -216,8 +315,11 @@ export async function POST(req: NextRequest) {
       message: 'Successfully synced and signed in with Google.',
     });
 
-    // Set HTTP-only secure cookie
-    response.cookies.set('gameverse_session', token, {
+    const cookieName =
+      portal === 'DEVELOPER' ? 'gameverse_developer_session' : 'gameverse_session';
+
+    // Set portal-scoped HTTP-only secure cookie
+    response.cookies.set(cookieName, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -226,9 +328,9 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Google sign-in failed: ${err.message}` },
+      { success: false, error: 'Google sign-in failed due to an unexpected error.' },
       { status: 500 }
     );
   }

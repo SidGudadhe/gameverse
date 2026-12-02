@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
-import { requireRole } from '@/lib/security/middleware';
+import { checkRateLimit, requireRole } from '@/lib/security/middleware';
+import { isSafePathSegment } from '@/lib/security';
 import { gvDb } from '@/lib/database';
 import { gameverseStorage } from '@/lib/storage';
 import { UPLOAD_SECURITY_LIMITS } from '@/lib/storage/scanner';
@@ -12,8 +13,22 @@ export async function POST(req: NextRequest) {
     if (errorResponse) return errorResponse;
     if (!user) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
-    const body = await req.json();
-    const { gameId, fileName, fileSizeBytes, versionNumber } = body;
+    const rate = checkRateLimit(`dev_upload_session:${user.userId}`, 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many upload sessions initialized. Please wait a minute.' },
+        { status: 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid JSON request payload.' },
+        { status: 400 }
+      );
+    }
+    const { gameId, fileName, fileSizeBytes, versionNumber } = body as Record<string, any>;
 
     if (!fileName || typeof fileName !== 'string') {
       return NextResponse.json(
@@ -42,10 +57,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
     // Target game ownership verification (if existing game)
-    if (gameId) {
+    if (gameId !== undefined && gameId !== null && String(gameId).trim() !== '') {
+      if (!isSafePathSegment(gameId)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid gameId format.' },
+          { status: 400 }
+        );
+      }
       const existingGame = gvDb.getGameById(gameId) || gvDb.getGameBySlug(gameId);
-      if (existingGame && existingGame.developerId !== user.userId && user.role !== 'ADMIN') {
+      if (existingGame && existingGame.developerId !== user.userId && !isAdmin) {
         return NextResponse.json(
           { success: false, error: 'You do not have permission to upload builds for this game.' },
           { status: 403 }
@@ -53,8 +75,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const targetGameId = gameId || `game-new-${Date.now()}`;
-    const safeVersion = (versionNumber || '1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '');
+    const targetGameId =
+      typeof gameId === 'string' && gameId.trim() ? gameId.trim() : `game-new-${Date.now()}`;
+    const rawVer = typeof versionNumber === 'string' ? versionNumber : '1.0.0';
+    const safeVersion = rawVer.trim().replace(/[^a-zA-Z0-9._-]/g, '') || '1.0.0';
     const cleanFileName = path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, '_');
     const storageKey = `games/${targetGameId}/uploads/${Date.now()}_${cleanFileName}`;
 
@@ -90,9 +114,9 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Upload session creation failed: ${err.message}` },
+      { success: false, error: 'Upload session creation failed.' },
       { status: 500 }
     );
   }

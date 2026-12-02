@@ -153,7 +153,7 @@ export default function DesignSystemPage() {
                   Test client-side validation, error handling, and security checks before submission.
                 </p>
               </div>
-              <Badge variant="cyan">Phase 1 Requirement</Badge>
+              <Badge variant="cyan">Core Validation</Badge>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

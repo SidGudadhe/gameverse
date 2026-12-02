@@ -23,7 +23,7 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
   const submitContent = fs.readFileSync(submitPagePath, 'utf8');
   const notifContent = fs.readFileSync(notifRoutePath, 'utf8');
 
-  it('1. renders 3 compact top KPI metric boxes as specified', () => {
+  it('1. renders 3 compact top KPI metric boxes without earning prose on Home', () => {
     expect(devContent).toContain('Total Published Games');
     expect(devContent).toContain('( Live on GameVerse )');
 
@@ -31,12 +31,14 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
     expect(devContent).toContain('Across');
     expect(devContent).toContain('verified player sessions');
 
-    expect(devContent).toContain('Total Revenue');
-    expect(devContent).toContain('In-Game Ads Share Only (50% Organic / 70% Referral)');
-    expect(devContent).toContain('Website banners are excluded.');
+    expect(devContent).toContain('Studio Catalog Builds');
+    expect(devContent).toContain('( Live + Review Pipeline )');
+    expect(devContent).not.toContain('Total Revenue');
+    expect(devContent).not.toContain('50% Organic');
+    expect(devContent).not.toContain('70% Referral');
   });
 
-  it('2. grants developer revenue share strictly on in-game ad formats and 0% on website outer ads', () => {
+  it('2. grants developer revenue share strictly on in-game ad formats and keeps earnings copy on Payouts Ledger only', () => {
     // Eligible In-Game Ads
     expect(isInGameAdFormat('PREROLL')).toBe(true);
     expect(isInGameAdFormat('INTERSTITIAL')).toBe(true);
@@ -61,9 +63,10 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
     expect(nativeRev.creatorShareRate).toBe(0);
     expect(nativeRev.creatorShareAmount).toBe(0);
 
-    // Payouts UI shows only in-game ad breakdown
+    // Payouts UI shows 50% in-game ad profit share & excludes outer banners
     expect(payoutsContent).toContain('In-Game Ads Share Only');
-    expect(payoutsContent).toContain('Website Banners Excluded');
+    expect(payoutsContent).toContain('50% profit');
+    expect(payoutsContent).toContain('Website outer display banners are excluded.');
     expect(payoutsContent).not.toContain('Player Subscriptions:');
   });
 
@@ -81,8 +84,9 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
     // Growth notifications stream
     expect(devContent).toContain('Growth Notifications');
     expect(notifContent).toContain('PLAYTIME_SPIKE');
-    expect(notifContent).toContain('REVENUE_SPIKE');
+    expect(notifContent).toContain('ENGAGEMENT_MILESTONE');
     expect(notifContent).toContain('UPDATE_IMPACT');
+    expect(notifContent).not.toContain('REVENUE_SPIKE');
   });
 
   it('4. provides interactive tab filters for the 3 streams', () => {
@@ -92,15 +96,17 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
     expect(devContent).toContain("setActiveTab('GROWTH')");
   });
 
-  it('5. ensures live published games in Your Studio Games & My Games have editable update form actions', () => {
+  it('5. ensures live published games in Your Studio Games & My Games have editable update form actions without earnings text', () => {
     expect(devContent).toContain('Live on Website • Editable anytime');
     expect(devContent).toContain('Change / Update Info');
     expect(devContent).toContain('/developer/submit?edit=${g.id}');
 
-    expect(gamesContent).toContain('In-Game Ad Revenue');
-    expect(gamesContent).toContain('Average Revenue of a Game');
-    expect(gamesContent).toContain('Average Revenue of a Game — Per-Game Player Earnings');
+    expect(gamesContent).toContain('Verified Plays');
+    expect(gamesContent).toContain('Avg Playtime of a Game');
+    expect(gamesContent).toContain('Average Playtime of a Game — Per-Game Engagement Breakdown');
     expect(gamesContent).not.toContain('Total Catalog Revenue');
+    expect(gamesContent).not.toContain('Average Revenue of a Game');
+    expect(gamesContent).not.toContain('In-Game Ad Revenue');
     expect(gamesContent).toContain('Change / Update Info');
     expect(gamesContent).toContain('/developer/submit?edit=${game.id}');
 

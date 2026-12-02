@@ -19,8 +19,9 @@ export const SECURITY_LIMITS = {
   MAX_COMPRESSION_RATIO: 10, // 10:1 ratio limit for ZIP bomb mitigation
   MAX_FILE_COUNT: 2000,
   PROHIBITED_EXTENSIONS: [
-    '.exe', '.dll', '.so', '.dylib', '.bat', '.cmd', '.sh', 
-    '.vbs', '.scr', '.msi', '.jar', '.com', '.pif', '.hta', '.cpl'
+    '.exe', '.dll', '.so', '.dylib', '.bat', '.cmd', '.sh',
+    '.vbs', '.scr', '.msi', '.jar', '.com', '.pif', '.hta', '.cpl',
+    '.ps1', '.psm1', '.php', '.py', '.rb', '.pl', '.cgi'
   ],
 };
 
@@ -115,16 +116,33 @@ export function validateAndScanZip(
   }
 
   const entries = zip.getEntries();
+  if (entries.length > maxFiles * 2) {
+    scanErrors.push(`Archive entry count (${entries.length}) exceeds maximum safe inspection threshold.`);
+  }
   const commonPrefix = detectCommonZipWrapperPrefix(entries);
   fileCount = 0;
 
   for (const entry of entries) {
     const entryName = entry.entryName;
 
-    // Check for directory traversal attacks BEFORE metadata skipping (e.g. ../ or absolute paths)
-    if (entryName.includes('..') || entryName.startsWith('/') || entryName.startsWith('\\') || entryName.includes('\0')) {
+    // Check for directory traversal, drive letters, and null-byte attacks BEFORE metadata skipping
+    if (
+      entryName.includes('..') ||
+      entryName.startsWith('/') ||
+      entryName.startsWith('\\') ||
+      /^[a-zA-Z]:/.test(entryName) ||
+      entryName.includes('\0')
+    ) {
       suspiciousFilesDetected.push(`Path traversal attempt detected in entry: ${entryName}`);
       scanErrors.push(`Path traversal detected: ${entryName}`);
+      continue;
+    }
+
+    // Reject Unix symlink entries inside ZIP archives
+    const unixMode = (entry.header?.attr >>> 16) & 0o170000;
+    if (unixMode === 0o120000) {
+      suspiciousFilesDetected.push(`Symlink entry prohibited: ${entryName}`);
+      scanErrors.push(`Symbolic link entry prohibited: ${entryName}`);
       continue;
     }
 
@@ -140,7 +158,18 @@ export function validateAndScanZip(
     }
 
     if (!entry.isDirectory && relPath) {
-      totalUncompressedBytes += entry.header.size;
+      const claimedSize = Math.max(0, Number(entry.header.size) || 0);
+      totalUncompressedBytes += claimedSize;
+      if (totalUncompressedBytes <= maxUncompressed) {
+        try {
+          const realData = entry.getData();
+          if (realData && realData.length > claimedSize) {
+            totalUncompressedBytes += realData.length - claimedSize;
+          }
+        } catch {
+          scanErrors.push(`Failed to decompress archive entry: ${entryName}`);
+        }
+      }
 
       // Check for prohibited executable file types
       const ext = path.extname(relPath).toLowerCase();
@@ -173,7 +202,8 @@ export function validateAndScanZip(
   }
 
   if (!hasEntryFile) {
-    scanErrors.push('Missing required entry file "index.html" in the archive root.');
+    const label = (options?.customEntryPoint || 'index.html').replace(/^\/+/, '');
+    scanErrors.push(`Missing required entry file "${label}" in the archive root.`);
   }
 
   const passed = scanErrors.length === 0 && hasEntryFile;
@@ -217,32 +247,50 @@ export function extractArchiveSafely(
     // Detect if all non-system entries share a single common directory prefix (e.g. "MyGame/")
     const commonPrefix = detectCommonZipWrapperPrefix(entries);
 
-    for (const entry of entries) {
-      if (isSystemMetadataZipEntry(entry.entryName)) continue;
-      let relativeEntryName = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
-      if (commonPrefix && relativeEntryName.startsWith(commonPrefix)) {
-        relativeEntryName = relativeEntryName.slice(commonPrefix.length);
-      }
-      if (!relativeEntryName) continue;
+    const writtenFiles: string[] = [];
+    const maxUncompressed = options?.maxUncompressedBytes || SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE_BYTES;
+    let extractedBytes = 0;
 
-      // Zip Slip defense: verify destination is strictly within resolvedTarget
-      const entryDest = path.resolve(resolvedTarget, relativeEntryName);
-      if (!entryDest.startsWith(resolvedTarget + path.sep) && entryDest !== resolvedTarget) {
-        throw new Error(`Zip slip path traversal detected: ${entry.entryName}`);
-      }
+    try {
+      for (const entry of entries) {
+        if (isSystemMetadataZipEntry(entry.entryName)) continue;
+        let relativeEntryName = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
+        if (commonPrefix && relativeEntryName.startsWith(commonPrefix)) {
+          relativeEntryName = relativeEntryName.slice(commonPrefix.length);
+        }
+        if (!relativeEntryName) continue;
 
-      if (entry.isDirectory) {
-        if (!fs.existsSync(entryDest)) {
-          fs.mkdirSync(entryDest, { recursive: true });
+        // Zip Slip defense: verify destination is strictly within resolvedTarget
+        const entryDest = path.resolve(resolvedTarget, relativeEntryName);
+        if (!entryDest.startsWith(resolvedTarget + path.sep) && entryDest !== resolvedTarget) {
+          throw new Error(`Zip slip path traversal detected: ${entry.entryName}`);
         }
-      } else {
-        const parent = path.dirname(entryDest);
-        if (!fs.existsSync(parent)) {
-          fs.mkdirSync(parent, { recursive: true });
+
+        if (entry.isDirectory) {
+          if (!fs.existsSync(entryDest)) {
+            fs.mkdirSync(entryDest, { recursive: true });
+          }
+        } else {
+          const data = entry.getData();
+          extractedBytes += data.length;
+          if (extractedBytes > maxUncompressed) {
+            throw new Error(`Uncompressed archive payload exceeds ${maxUncompressed} byte limit.`);
+          }
+          const parent = path.dirname(entryDest);
+          if (!fs.existsSync(parent)) {
+            fs.mkdirSync(parent, { recursive: true });
+          }
+          fs.writeFileSync(entryDest, data);
+          writtenFiles.push(entryDest);
+          count++;
         }
-        fs.writeFileSync(entryDest, entry.getData());
-        count++;
       }
+    } catch (innerErr) {
+      // Roll back partially extracted files on failure
+      for (const f of writtenFiles) {
+        try { fs.unlinkSync(f); } catch {}
+      }
+      throw innerErr;
     }
 
     return { success: true, filesExtracted: count };
@@ -338,8 +386,8 @@ export function verifyOriginIsolation(parentOrigin: string, iframeOrigin: string
 
     return isDifferentHost || isDifferentPort || isDifferentProtocol;
   } catch {
-    // If not parseable as absolute URLs, check string equality
-    return parentOrigin.trim() !== iframeOrigin.trim();
+    // Reject relative/malformed URLs: they cannot prove origin isolation
+    return false;
   }
 }
 
@@ -347,9 +395,10 @@ export function verifyOriginIsolation(parentOrigin: string, iframeOrigin: string
  * Returns standard HTTP security headers for GameVerse.
  */
 export function getStandardSecurityHeaders(): Record<string, string> {
+  const { sandboxOrigin } = getSandboxOriginConfig();
   return {
     'Content-Security-Policy':
-      "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https:; frame-src 'self' http://localhost:5001 https://*.gameverse.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self';",
+      `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https:; frame-src 'self' ${sandboxOrigin} https://*.gameverse.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self';`,
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -357,5 +406,76 @@ export function getStandardSecurityHeaders(): Record<string, string> {
     'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'X-XSS-Protection': '1; mode=block',
   };
+}
+
+/**
+ * Escapes HTML special characters before interpolating strings into HTML templates.
+ */
+export function escapeHtml(input: unknown): string {
+  const str = typeof input === 'string' ? input : String(input ?? '');
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Validates path/ID segments (e.g. gameId, versionId, tempUploadId) against traversal.
+ */
+export function isSafePathSegment(
+  segment: unknown,
+  pattern: RegExp = /^[a-zA-Z0-9._-]+$/
+): segment is string {
+  if (typeof segment !== 'string') return false;
+  if (segment.length === 0 || segment.length > 128) return false;
+  if (segment.includes('..') || segment.startsWith('.')) return false;
+  if (segment.includes('/') || segment.includes('\\') || segment.includes('\0')) return false;
+  return pattern.test(segment);
+}
+
+/**
+ * Validates and normalizes user-supplied URLs, allowing http/https and optionally single-slash local paths.
+ * Returns empty string for empty input, sanitized string if valid, or null if unsafe/malformed.
+ */
+export function sanitizeSafeUrl(
+  input: unknown,
+  options?: { allowRelative?: boolean; maxLength?: number }
+): string | null {
+  if (input === undefined || input === null) return '';
+  if (typeof input !== 'string') return null;
+
+  const trimmed = input.replace(/[\x00-\x1F\x7F]/g, '').trim();
+  if (!trimmed) return '';
+
+  const maxLen = options?.maxLength ?? 1024;
+  if (trimmed.length > maxLen) return null;
+
+  const allowRelative = options?.allowRelative ?? true;
+  if (trimmed.startsWith('/')) {
+    if (!allowRelative) return null;
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Formats and neutralizes a CSV cell against formula/spreadsheet injection.
+ */
+export function sanitizeCsvCell(value: unknown): string {
+  const raw = value === undefined || value === null ? '' : String(value);
+  const neutralized = /^[\s]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
 }
 

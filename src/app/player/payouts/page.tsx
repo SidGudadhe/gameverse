@@ -147,9 +147,12 @@ export default function PlayerPayoutsPage() {
         } else if (defaultMethod && !methods.some((m) => m.id === selectedMethodId)) {
           setSelectedMethodId(defaultMethod.id);
         }
+      } else {
+        setErrorMessage('Unable to load payout account data right now. Please try refreshing.');
       }
     } catch (err) {
       console.error('Failed to load player payouts:', err);
+      setErrorMessage('Network error while loading payout account data.');
     } finally {
       setLoading(false);
     }
@@ -164,12 +167,16 @@ export default function PlayerPayoutsPage() {
   }, [isAuthenticated, authLoading]);
 
   // Copy reference with feedback
-  const handleCopyRef = (refText: string) => {
-    navigator.clipboard.writeText(refText);
-    setCopiedRef(refText);
-    setTimeout(() => {
-      setCopiedRef((prev) => (prev === refText ? null : prev));
-    }, 2000);
+  const handleCopyRef = async (refText: string) => {
+    try {
+      await navigator.clipboard?.writeText(refText);
+      setCopiedRef(refText);
+      setTimeout(() => {
+        setCopiedRef((prev) => (prev === refText ? null : prev));
+      }, 2000);
+    } catch {
+      setErrorMessage('Failed to copy reference ID to clipboard.');
+    }
   };
 
   // Open Modal for New Method
@@ -537,7 +544,7 @@ export default function PlayerPayoutsPage() {
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                 Total Available Account Balance
               </span>
-              {(wallet?.availableBalance ?? 1500) < 500 ? (
+              {(wallet?.availableBalance ?? 0) < 500 ? (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
                   <Lock className="w-3 h-3" />
                   <span>
@@ -555,7 +562,7 @@ export default function PlayerPayoutsPage() {
             <div className="flex items-baseline gap-2">
               <span className="text-3xl sm:text-4xl font-extrabold text-slate-900 font-mono tracking-tight">
                 ₹
-                {Number(wallet?.availableBalance ?? 1500).toLocaleString('en-IN', {
+                {Number(wallet?.availableBalance ?? 0).toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
@@ -564,7 +571,7 @@ export default function PlayerPayoutsPage() {
             </div>
 
             <p className="text-xs text-slate-500">
-              Verified play reward balance available to withdraw immediately to any of your saved UPI IDs.
+              Verified play reward balance available to withdraw to your linked UPI ID or bank account.
             </p>
           </div>
 
@@ -592,7 +599,7 @@ export default function PlayerPayoutsPage() {
               <span className="text-slate-500 text-[11px] block">Lifetime Earned</span>
               <span className="font-mono font-bold text-slate-900 text-sm">
                 ₹
-                {Number(wallet?.totalEarned ?? 1500).toLocaleString('en-IN', {
+                {Number(wallet?.totalEarned ?? 0).toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                 })}
               </span>
@@ -799,7 +806,7 @@ export default function PlayerPayoutsPage() {
               </div>
 
               {/* Minimum Balance Requirement / Progress Box if balance < 500 */}
-              {(wallet?.availableBalance ?? 1500) < 500 && (
+              {(wallet?.availableBalance ?? 0) < 500 && (
                 <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-amber-800 flex items-center gap-1.5">
@@ -845,12 +852,12 @@ export default function PlayerPayoutsPage() {
                     <span className="text-xs text-slate-500">
                       Available:{' '}
                       <strong className="text-emerald-700 font-mono">
-                        ₹{Number(wallet?.availableBalance ?? 1500).toFixed(2)}
+                        ₹{Number(wallet?.availableBalance ?? 0).toFixed(2)}
                       </strong>
                     </span>
                     <button
                       type="button"
-                      onClick={() => setAmount(String(Math.max(500, wallet?.availableBalance ?? 1500)))}
+                      onClick={() => setAmount(String(Math.floor(wallet?.availableBalance ?? 0)))}
                       className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors cursor-pointer"
                     >
                       Use Max
@@ -865,13 +872,13 @@ export default function PlayerPayoutsPage() {
                   <input
                     type="number"
                     min="500"
-                    step="50"
+                    step="1"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="500"
                     required
                     className={`w-full bg-slate-50 border rounded-xl pl-9 pr-4 py-2.5 text-xl font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white transition-all font-mono ${
-                      Number(amount) < 500 || Number(amount) > (wallet?.availableBalance ?? 1500)
+                      Number(amount) < 500 || Number(amount) > (wallet?.availableBalance ?? 0)
                         ? 'border-amber-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500'
                         : 'border-slate-300 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500'
                     }`}
@@ -886,12 +893,12 @@ export default function PlayerPayoutsPage() {
                       Minimum withdrawal amount is ₹500.00. Withdrawals below ₹500 are not permitted.
                     </span>
                   </p>
-                ) : Number(amount) > (wallet?.availableBalance ?? 1500) ? (
+                ) : Number(amount) > (wallet?.availableBalance ?? 0) ? (
                   <p className="text-[11px] text-rose-700 font-medium flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       Withdrawal amount cannot exceed your available balance of ₹
-                      {(wallet?.availableBalance ?? 1500).toFixed(2)}.
+                      {(wallet?.availableBalance ?? 0).toFixed(2)}.
                     </span>
                   </p>
                 ) : (
@@ -901,7 +908,7 @@ export default function PlayerPayoutsPage() {
                       ₹
                       {Math.max(
                         0,
-                        (wallet?.availableBalance ?? 1500) - Number(amount || 0)
+                        (wallet?.availableBalance ?? 0) - Number(amount || 0)
                       ).toFixed(2)}
                     </strong>
                   </p>
@@ -970,8 +977,8 @@ export default function PlayerPayoutsPage() {
                   savedMethods.length === 0 ||
                   !amount ||
                   Number(amount) < 500 ||
-                  Number(amount) > (wallet?.availableBalance ?? 1500) ||
-                  (wallet?.availableBalance ?? 1500) < 500
+                  Number(amount) > (wallet?.availableBalance ?? 0) ||
+                  (wallet?.availableBalance ?? 0) < 500
                 }
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm px-8 py-3 rounded-xl transition-all shadow-xs active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
@@ -979,12 +986,12 @@ export default function PlayerPayoutsPage() {
                 <span>
                   {submittingPayout
                     ? 'Submitting Withdrawal...'
-                    : (wallet?.availableBalance ?? 1500) < 500
+                    : (wallet?.availableBalance ?? 0) < 500
                     ? `Minimum ₹500 Required (Need ₹${Math.max(0, 500 - (wallet?.availableBalance ?? 0)).toFixed(2)} more)`
                     : Number(amount) < 500
                     ? 'Minimum Withdrawal is ₹500'
                     : `Withdraw ₹${Number(amount || 0).toFixed(2)} via ${
-                        selectedMethod ? selectedMethod.accountDetails : 'UPI'
+                        selectedMethod ? selectedMethod.accountDetails : 'Selected Account'
                       }`}
                 </span>
               </button>
@@ -1084,9 +1091,10 @@ export default function PlayerPayoutsPage() {
               />
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
-              {['ALL', 'PAID', 'PROCESSING', 'PENDING'].map((status) => (
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 flex-wrap">
+              {['ALL', 'PAID', 'PROCESSING', 'PENDING', 'REJECTED'].map((status) => (
                 <button
+                  type="button"
                   key={status}
                   onClick={() => setStatusFilter(status)}
                   className={`text-[11px] font-medium px-2.5 py-1 rounded transition-colors cursor-pointer ${
@@ -1120,7 +1128,7 @@ export default function PlayerPayoutsPage() {
                 <tr>
                   <th className="px-5 py-3.5">Requested Date</th>
                   <th className="px-5 py-3.5">Amount</th>
-                  <th className="px-5 py-3.5">Destination UPI</th>
+                  <th className="px-5 py-3.5">Payout Destination</th>
                   <th className="px-5 py-3.5">UTR / Reference ID</th>
                   <th className="px-5 py-3.5 text-right">Status</th>
                 </tr>

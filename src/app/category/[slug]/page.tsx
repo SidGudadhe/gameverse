@@ -2,9 +2,8 @@
 
 import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import {
-  ArrowLeft,
   Gamepad2,
   SlidersHorizontal,
   Flame,
@@ -74,10 +73,13 @@ const CATEGORIES_METADATA: Record<
 };
 
 function CategorySlugContent({ params }: { params: { slug: string } }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const mainParam = searchParams.get('mainCategory');
   const lockedMainCategory: 'VEG' | 'NON_VEG' =
-    mainParam === 'NON_VEG' ? 'NON_VEG' : 'VEG';
+    mainParam?.toUpperCase() === 'NON_VEG' || mainParam?.toLowerCase() === 'non-veg'
+      ? 'NON_VEG'
+      : 'VEG';
 
   const meta = CATEGORIES_METADATA[params.slug.toLowerCase()] || {
     name: params.slug.toUpperCase(),
@@ -184,7 +186,6 @@ function CategorySlugContent({ params }: { params: { slug: string } }) {
           href={`/category?mainCategory=${lockedMainCategory}`}
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-sm shrink-0 cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
           <span>← Back to Change Category</span>
         </Link>
       </div>
@@ -213,6 +214,7 @@ function CategorySlugContent({ params }: { params: { slug: string } }) {
             const isSelected = sortBy === item.id;
             return (
               <button
+                type="button"
                 key={item.id}
                 onClick={() => setSortBy(item.id as any)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
@@ -234,7 +236,13 @@ function CategorySlugContent({ params }: { params: { slug: string } }) {
       </div>
 
       {/* Game Grid */}
-      {filteredGames.length === 0 ? (
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-56 rounded-2xl bg-slate-100 animate-pulse border border-slate-200" />
+          ))}
+        </div>
+      ) : filteredGames.length === 0 ? (
         <div className="p-16">
           <EmptyState
             icon={Gamepad2}
@@ -242,7 +250,7 @@ function CategorySlugContent({ params }: { params: { slug: string } }) {
             description={`Developers have not submitted any ${lockedMainCategory === 'NON_VEG' ? 'Non-Veg' : 'Veg'} games under ${meta.name} yet.`}
             actionLabel="← Back to Change Category"
             onAction={() => {
-              window.location.href = `/category?mainCategory=${lockedMainCategory}`;
+              router.push(`/category?mainCategory=${lockedMainCategory}`);
             }}
           />
         </div>

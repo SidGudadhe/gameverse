@@ -77,11 +77,13 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
   const isWindowFocusedRef = useRef<boolean>(true);
   const activeAdRef = useRef(activeAd);
   const gameOverModalRef = useRef(gameOverModal);
+  const userRef = useRef(user);
 
   isPlayingRef.current = isPlaying;
   isPausedRef.current = isPaused;
   activeAdRef.current = activeAd;
   gameOverModalRef.current = gameOverModal;
+  userRef.current = user;
 
   // Resolved sandbox runner route: uses configured CDN if set, otherwise serves directly from the sandbox file endpoint
   const cdnBase = process.env.NEXT_PUBLIC_CDN_ORIGIN || '';
@@ -117,7 +119,7 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
         const payload = {
           gameId: game.id,
           sessionToken: sessionTokenRef.current,
-          playerId: user?.id,
+          playerId: userRef.current?.id,
           eventType,
           activeSeconds: activeSecondsRef.current,
           deviceType,
@@ -458,6 +460,10 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
     };
 
     const handleWindowBlur = () => {
+      // Clicking inside the sandboxed game iframe shifts activeElement to iframeRef and blurs parent window
+      if (document.activeElement === iframeRef.current) {
+        return;
+      }
       isWindowFocusedRef.current = false;
       if (isPlayingRef.current && !isPausedRef.current) {
         setIsPaused(true);
@@ -516,9 +522,10 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
   // Keyboard Shortcuts (F for fullscreen, M for mute, P for pause/resume)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in an input/textarea
+      // Don't trigger if user is typing in an input/textarea or an ad/modal overlay is open
+      if (activeAdRef.current || gameOverModalRef.current) return;
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea') return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
       if ((e.key === 'f' || e.key === 'F') && isPlaying) {
         e.preventDefault();
@@ -649,7 +656,7 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [game.id, sendToRunner, handleAutomaticRestart, handleAutomaticRewarded]);
+  }, [game.id, sendToRunner, handleAutomaticRestart, handleAutomaticRewarded, user]);
 
   return (
     <div
@@ -774,6 +781,9 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
             ad={activeAd.ad}
             format={activeAd.format}
             onAdComplete={handleAdComplete}
+            onAdClicked={() => {
+              sendTelemetryPing('HEARTBEAT');
+            }}
           />
         )}
 
@@ -822,7 +832,7 @@ export default function GamePlayer({ game, sandboxUrl, onFullscreenChange }: Gam
                   Free Online
                 </span>
                 <span className="bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
-                  ★ {game.rating.toFixed(1)} Rating
+                  ★ {(game.rating ?? 0).toFixed(1)} Rating
                 </span>
               </div>
             </div>

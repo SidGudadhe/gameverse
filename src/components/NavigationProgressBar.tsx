@@ -14,9 +14,14 @@ export default function NavigationProgressBar() {
   }, [pathname, searchParams]);
 
   useEffect(() => {
-    // Listen for link clicks to provide 0ms instant feedback
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Listen for link clicks to provide instant navigation feedback
     const handleDocumentClick = (e: MouseEvent) => {
-      const target = (e.target as HTMLElement).closest('a');
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      const target = (e.target as Element | null)?.closest?.('a');
       if (
         target &&
         target.href &&
@@ -27,12 +32,15 @@ export default function NavigationProgressBar() {
         const nextUrl = new URL(target.href);
         if (nextUrl.pathname !== window.location.pathname || nextUrl.search !== window.location.search) {
           setIsNavigating(true);
+          if (safetyTimer) clearTimeout(safetyTimer);
+          safetyTimer = setTimeout(() => setIsNavigating(false), 8000);
         }
       }
     };
 
     document.addEventListener('click', handleDocumentClick, { capture: true });
     return () => {
+      if (safetyTimer) clearTimeout(safetyTimer);
       document.removeEventListener('click', handleDocumentClick, { capture: true });
     };
   }, []);

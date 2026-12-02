@@ -17,11 +17,16 @@ export async function GET(req: NextRequest) {
     const url = new URL(req.url);
     const moodParam = (url.searchParams.get('mood')?.toUpperCase() || 'ALL') as GameMood;
     const queryParam = url.searchParams.get('query');
-    const limit = Math.min(20, Math.max(1, parseInt(url.searchParams.get('limit') || '8', 10)));
+    const rawLimit = parseInt(url.searchParams.get('limit') || '8', 10);
+    const limit = Math.min(20, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 8));
     const excludeGameId = url.searchParams.get('exclude') || undefined;
 
     // Optional mainCategory parameter for strict category isolation (VEG or NON_VEG)
-    const mainCategoryParam = url.searchParams.get('mainCategory')?.toUpperCase();
+    const rawMain = (url.searchParams.get('mainCategory') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/-/g, '_');
+    const mainCategoryParam = rawMain === 'NONVEG' ? 'NON_VEG' : rawMain;
     const mainCategory =
       mainCategoryParam === 'NON_VEG'
         ? 'NON_VEG'
@@ -81,9 +86,9 @@ export async function GET(req: NextRequest) {
       // Affinity-sorted categories (most-played category first)
       sortedCategories,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Recommendations query failed: ${err.message}` },
+      { success: false, error: 'Recommendations query failed' },
       { status: 500 }
     );
   }

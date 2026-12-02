@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
   } catch (err: any) {
     console.error('Error fetching admin finance overview:', err);
     return NextResponse.json(
-      { error: `Failed to fetch finance overview: ${err.message}` },
+      { error: 'Failed to fetch finance overview.' },
       { status: 500 }
     );
   }

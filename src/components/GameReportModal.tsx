@@ -70,6 +70,7 @@ export default function GameReportModal({
   const [details, setDetails] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -78,6 +79,7 @@ export default function GameReportModal({
     if (!selectedReason) return;
 
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
       const selectedOption = REPORT_REASONS.find((r) => r.id === selectedReason);
       const res = await fetch('/api/player/report', {
@@ -92,6 +94,7 @@ export default function GameReportModal({
         }),
       });
 
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setIsSuccess(true);
         if (onReportSubmitted) {
@@ -102,20 +105,10 @@ export default function GameReportModal({
           onClose();
         }, 2200);
       } else {
-        // Fallback optimistic success
-        setIsSuccess(true);
-        setTimeout(() => {
-          setIsSuccess(false);
-          onClose();
-        }, 2200);
+        setSubmitError(data.error || 'Could not submit your report. Please try again.');
       }
     } catch {
-      // Optimistic success for UX continuity
-      setIsSuccess(true);
-      setTimeout(() => {
-        setIsSuccess(false);
-        onClose();
-      }, 2200);
+      setSubmitError('Network error while submitting report. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -124,6 +117,7 @@ export default function GameReportModal({
   const handleClose = () => {
     if (isSubmitting) return;
     setIsSuccess(false);
+    setSubmitError(null);
     setDetails('');
     onClose();
   };
@@ -270,6 +264,12 @@ export default function GameReportModal({
                 className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-hidden focus:border-rose-400 focus:ring-2 focus:ring-rose-200 transition-all resize-none placeholder:text-slate-400 text-slate-800"
               />
             </div>
+
+            {submitError && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+                {submitError}
+              </p>
+            )}
 
             {/* Action Buttons */}
             <div className="flex items-center gap-2.5 pt-1">

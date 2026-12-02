@@ -219,9 +219,9 @@ export async function GET(req: NextRequest) {
       retention,
       games: perGameStats,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: `Failed to compile developer analytics: ${err.message}` },
+      { error: 'Failed to compile developer analytics.' },
       { status: 500 }
     );
   }

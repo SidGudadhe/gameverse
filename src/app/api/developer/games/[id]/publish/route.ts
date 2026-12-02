@@ -16,14 +16,25 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Game not found.' }, { status: 404 });
     }
 
-    if (game.developerId !== user.userId && user.role !== 'ADMIN') {
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    if (game.developerId !== user.userId && !isAdmin) {
       return NextResponse.json({ success: false, error: 'Access denied.' }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { versionId } = body;
+    if (['SUSPENDED', 'QUARANTINED', 'REJECTED'].includes(game.status) && !isAdmin) {
+      return NextResponse.json(
+        { success: false, error: `Cannot self-publish a game in ${game.status} state.` },
+        { status: 403 }
+      );
+    }
 
-    if (!versionId) {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { versionId } = body as Record<string, any>;
+
+    if (!versionId || typeof versionId !== 'string') {
       return NextResponse.json({ success: false, error: 'Missing target versionId.' }, { status: 400 });
     }
 
@@ -81,9 +92,9 @@ export async function POST(
       game: updatedGame,
       version: targetVersion,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Publishing failed: ${err.message}` },
+      { success: false, error: 'Publishing failed.' },
       { status: 500 }
     );
   }

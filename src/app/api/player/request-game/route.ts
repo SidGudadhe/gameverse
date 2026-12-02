@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/security/middleware';
+import { checkRateLimit, requireAuth } from '@/lib/security/middleware';
 import { gvDb } from '@/lib/database';
+import { hasUnsafeHtmlOrScheme, sanitizePlainText } from '@/lib/community';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,9 @@ export async function POST(req: NextRequest) {
     // Strictly require gamer authentication! Anonymous guests cannot submit game requests without an account.
     const { user, errorResponse } = requireAuth(req);
     if (errorResponse) {
+      if (errorResponse.status === 403) {
+        return errorResponse;
+      }
       return NextResponse.json(
         {
           success: false,
@@ -18,12 +22,47 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json().catch(() => ({}));
-    const title = (body.title || body.query || '').trim();
+    const rate = checkRateLimit(`game_req:${user!.userId}`, 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many game requests. Please try again in a minute.' },
+        { status: 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid JSON request payload.' },
+        { status: 400 }
+      );
+    }
+
+    const rawInput = (body as any).title !== undefined ? (body as any).title : (body as any).query;
+    if (rawInput !== undefined && typeof rawInput !== 'string') {
+      return NextResponse.json(
+        { success: false, error: 'Game title must be a valid string.' },
+        { status: 400 }
+      );
+    }
+    if (typeof rawInput === 'string' && hasUnsafeHtmlOrScheme(rawInput)) {
+      return NextResponse.json(
+        { success: false, error: 'Game title contains invalid characters.' },
+        { status: 400 }
+      );
+    }
+    const title = sanitizePlainText(rawInput || '', 150);
 
     if (!title) {
       return NextResponse.json(
         { success: false, error: 'Game title is required to submit a request.' },
+        { status: 400 }
+      );
+    }
+
+    if (title.length < 2) {
+      return NextResponse.json(
+        { success: false, error: 'Game title must be at least 2 characters.' },
         { status: 400 }
       );
     }
@@ -53,6 +92,9 @@ export async function GET(req: NextRequest) {
   try {
     const { user, errorResponse } = requireAuth(req);
     if (errorResponse) {
+      if (errorResponse.status === 403) {
+        return errorResponse;
+      }
       return NextResponse.json(
         { success: false, error: 'Authentication required' },
         { status: 401 }
@@ -64,7 +106,7 @@ export async function GET(req: NextRequest) {
       success: true,
       requests,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch game requests' }, { status: 500 });
   }
 }

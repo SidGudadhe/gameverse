@@ -20,10 +20,10 @@ export async function GET(req: NextRequest) {
       {
         id: 'notice-adm-01',
         type: 'ADMIN_NOTICE',
-        category: 'FINANCE_SETTLEMENT',
-        title: 'November 2026 Net-30 In-Game Ad Earnings Settlement Schedule',
-        body: 'The monthly platform in-game ad revenue audit will finalize on the 1st of next month. All verified Net In-Game Ad Revenue shares (50% organic / 70% referral from preroll, midroll, and rewarded in-game ads; website outer banners excluded) exceeding the minimum threshold will be disbursed via UPI and Direct Bank Wire (NEFT/IMPS). Ensure your payout accounts are verified in the Revenue Ledger.',
-        author: 'GameVerse Finance Operations',
+        category: 'SECURITY_COMPLIANCE',
+        title: 'Studio Security & Build QA Review Schedule — November 2026',
+        body: 'All new HTML5, WebGL, and WASM submissions run through automated CSP isolation scanning, manifest verification, and manual QA review before going live on GameVerse. Keep your Creator Studio contact email and build metadata accurate.',
+        author: 'GameVerse QA & Operations',
         priority: 'IMPORTANT',
         pinned: true,
         createdAt: '2026-11-24T18:00:00.000Z',
@@ -72,21 +72,47 @@ export async function GET(req: NextRequest) {
       const game = gvDb.getGameById(sub.gameId);
       const versionNumber = gvDb.getVersionById(sub.versionId)?.versionNumber || 'v1.1';
       if (sub.status === 'CHANGES_REQUESTED') {
+        const pausedFromLive = Boolean(sub.isPublishPaused || game?.status === 'UNPUBLISHED');
+        const isChangeCompleted = Boolean(sub.developerChangeCompletedAt);
+        const noteText =
+          sub.changeRequested && sub.changeReason
+            ? `What to Change: ${sub.changeRequested}\nReason: ${sub.changeReason}`
+            : sub.manualNotes ||
+              'Admin requested adjustments: Please review build feedback and update your game.';
         changeRequests.push({
           id: `cr-sub-${sub.id}`,
-          type: 'CHANGE_REQUESTED',
-          severity: 'ACTION_REQUIRED',
-          title: `Admin Change Request: ${sub.gameTitle || game?.title || 'Game Build'}`,
+          submissionId: sub.id,
+          type: isChangeCompleted ? 'CHANGE_COMPLETED' : 'CHANGE_REQUESTED',
+          severity: isChangeCompleted
+            ? 'COMPLETED_SENT_TO_ADMIN'
+            : pausedFromLive
+            ? 'PAUSED_ACTION_REQUIRED'
+            : 'ACTION_REQUIRED',
+          title: isChangeCompleted
+            ? `Change Completed (Sent to Admin): ${sub.gameTitle || game?.title || 'Game Build'}`
+            : pausedFromLive
+            ? `Paused & Change Requested: ${sub.gameTitle || game?.title || 'Game Build'}`
+            : `Admin Change Request: ${sub.gameTitle || game?.title || 'Game Build'}`,
           gameId: sub.gameId,
           gameTitle: sub.gameTitle || game?.title || 'Game Build',
           gameThumbnail: game?.thumbnailUrl || '/images/default-thumbnail.jpg',
           versionId: sub.versionId,
           versionNumber,
-          adminNote: sub.manualNotes || 'Admin requested adjustments: Please ensure audio properly mutes when GV_MUTE is emitted by the player runner and verify responsive 16:9 canvas scaling.',
+          isPublishPaused: pausedFromLive,
+          changeCompleted: isChangeCompleted,
+          changeCompletedAt: sub.developerChangeCompletedAt,
+          changeCompletedBy: sub.developerChangeCompletedBy,
+          changeRequested: sub.changeRequested,
+          changeReason: sub.changeReason,
+          adminNote: pausedFromLive
+            ? `[Paused from Player Website until updated & re-approved]\n${noteText}`
+            : noteText,
           reviewedBy: sub.reviewedBy || 'QA Lead Admin',
           createdAt: sub.reviewedAt || sub.submittedAt || new Date().toISOString(),
-          timeAgo: '1 day ago',
-          actionLabel: 'Open Game Form & Resubmit to Admin',
+          timeAgo: isChangeCompleted ? 'Completed' : 'Just now',
+          actionLabel: isChangeCompleted
+            ? 'Edit Game Form'
+            : 'Open Game Form & Resubmit to Admin',
           actionUrl: `/developer/submit?edit=${sub.gameId}&requestRef=${sub.id}`,
         });
       } else if (sub.status === 'REJECTED') {
@@ -100,11 +126,11 @@ export async function GET(req: NextRequest) {
           gameThumbnail: game?.thumbnailUrl || '/images/default-thumbnail.jpg',
           versionId: sub.versionId,
           versionNumber,
-          adminNote: sub.rejectionReason || sub.manualNotes || 'Build rejected during automated quarantine: uncompressed archive exceeded allowable quota or suspicious executables detected. Please update details or upload a clean HTML5 bundle.',
+          adminNote: sub.rejectionReason || sub.manualNotes || 'Build rejected during moderation review. Please upload a fresh HTML5/WebGL ZIP build archive to resubmit for review.',
           reviewedBy: sub.reviewedBy || 'Security Moderation Bot',
           createdAt: sub.reviewedAt || sub.submittedAt || new Date().toISOString(),
           timeAgo: '2 days ago',
-          actionLabel: 'Open Game Form & Resubmit to Admin',
+          actionLabel: 'Re-upload Rejected Game',
           actionUrl: `/developer/submit?edit=${sub.gameId}&requestRef=${sub.id}`,
         });
       } else if (sub.status === 'SUBMITTED' || sub.status === 'QA_TESTING') {
@@ -160,7 +186,7 @@ export async function GET(req: NextRequest) {
           gameTitle: secondGame.title,
           gameThumbnail: secondGame.thumbnailUrl,
           versionNumber: 'v1.0',
-          adminNote: 'QA passed: Automated sandbox checks verified 60fps WebGL rendering, zero CSP violations, and responsive touch controls. Game is live and earning from in-game ads.',
+          adminNote: 'QA passed: Automated sandbox checks verified 60fps WebGL rendering, zero CSP violations, and responsive touch controls. Game is live in the player catalog.',
           reviewedBy: 'Platform Lead Reviewer',
           createdAt: '2026-11-22T11:00:00.000Z',
           timeAgo: '2 days ago',
@@ -171,7 +197,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 3. GROWTH & EARNINGS NOTIFICATIONS (notification me user ke kisi game ki jada playtime or har game ka player ke game change karne ke baad us game ki earning)
+    // 3. GROWTH & MILESTONE NOTIFICATIONS
     const growthNotifications = targetGame
       ? [
           {
@@ -183,7 +209,7 @@ export async function GET(req: NextRequest) {
             gameTitle: targetGame.title,
             metric: '48.5 hrs active playtime',
             trend: '+42% vs previous period',
-            body: 'Over 48 hours of continuous, verified player engagement recorded. The 5+ minute anti-cheat completion rate jumped by 34%, dramatically increasing in-game video ad impressions.',
+            body: 'Over 48 hours of continuous, verified player engagement recorded. The 5+ minute active gameplay completion rate jumped by 34%.',
             createdAt: '2026-11-24T17:15:00.000Z',
             timeAgo: '5 hours ago',
             actionLabel: 'View Session Telemetry',
@@ -191,18 +217,18 @@ export async function GET(req: NextRequest) {
           },
           {
             id: 'growth-02',
-            type: 'REVENUE_SPIKE',
-            severity: 'EARNINGS_SURGE',
-            title: `In-Game Ad Revenue Surge: Earned ₹340.50 from Rewarded Video Ads`,
+            type: 'ENGAGEMENT_MILESTONE',
+            severity: 'RETENTION_SURGE',
+            title: `Completion Milestone: 94.2% Session Stability on ${targetGame.title}`,
             gameId: targetGame.id,
             gameTitle: targetGame.title,
-            metric: '₹340.50 In-Game Ad Share',
-            trend: '₹195.00 In-Game eCPM',
-            body: 'Player engagement with the "Next Life" in-game rewarded video placement achieved a 94.2% completion rate following your latest game update. Developers earn strictly from verified in-game ads (preroll, midroll, rewarded).',
+            metric: '94.2% Session Completion',
+            trend: '60 FPS WebGL Target',
+            body: 'Zero sandbox frame drops and high level-completion rates following your latest build update. Inspect player drop-off curves and device latency in Analytics.',
             createdAt: '2026-11-23T20:30:00.000Z',
             timeAgo: 'Yesterday',
-            actionLabel: 'Inspect In-Game Ad Ledger',
-            actionUrl: '/developer/payouts',
+            actionLabel: 'Inspect Session Analytics',
+            actionUrl: `/developer/analytics/${targetGame.id}`,
           },
           {
             id: 'growth-03',

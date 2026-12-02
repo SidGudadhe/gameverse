@@ -40,8 +40,7 @@ export default function DeveloperPrivacyPage() {
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-slate-700 pl-2">
             <li><strong>Studio Identity:</strong> Studio name, developer handle, contact email, website, and biographical profile.</li>
-            <li><strong>Disbursement Details:</strong> Bank account numbers, IFSC codes, UPI Virtual Payment Addresses (VPAs), and transaction history for Net-30 revenue payouts.</li>
-            <li><strong>Authentication & Security:</strong> Cryptographically hashed passwords (scrypt/bcrypt), session tokens, IP audit logs, and timestamped agreement signatures.</li>
+            <li><strong>Account Security & Audit Logs:</strong> Cryptographically hashed passwords (scrypt/bcrypt), session tokens, IP audit logs, and timestamped agreement signatures.</li>
             <li><strong>Build Artifacts:</strong> Submitted HTML5/WebGL ZIP packages, metadata, version changelogs, and gameplay videos.</li>
           </ul>
         </section>
@@ -57,7 +56,7 @@ export default function DeveloperPrivacyPage() {
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-slate-700 pl-2">
             <li>Active gameplay seconds, heartbeat pulses, and pause event durations.</li>
-            <li>Aggregated ad impression counts, fill rates, eCPM tiers, and estimated revenue shares.</li>
+            <li>Aggregated session counts, frame stability indicators, and retention funnels.</li>
             <li>Device categories (Desktop vs Mobile vs Tablet) and crash/error reports.</li>
           </ul>
           <p className="text-xs text-slate-500">
@@ -72,7 +71,7 @@ export default function DeveloperPrivacyPage() {
             <h2>Data Protection, Confidentiality & Retention</h2>
           </div>
           <p>
-            All financial ledger records, earnings statements, and payout details are stored encrypted at rest with AES-256 and protected behind strict tenant isolation. Developer data is never sold or shared with third-party advertisers.
+            All studio account settings, telemetry records, and agreement logs are stored encrypted at rest and protected behind strict tenant isolation. Developer data is never sold or shared with third-party advertisers.
           </p>
           <p>
             Developers may request export of their studio data or initiate account closure by contacting Developer Support. Tax and audit ledger records are retained in compliance with statutory Indian financial regulations.

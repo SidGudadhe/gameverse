@@ -7,7 +7,6 @@ import {
   Plus,
   Gamepad2,
   Clock,
-  IndianRupee,
   Wallet,
   Users,
   BarChart3,
@@ -18,7 +17,6 @@ import {
   ShieldCheck,
   Zap,
   Globe,
-  Coins,
   FileCode,
   TrendingUp,
   Award,
@@ -44,7 +42,6 @@ import DeveloperLogo from '@/components/ui/DeveloperLogo';
 export default function DeveloperPage() {
   const { user, isAuthenticated, role } = useAuth();
   const [games, setGames] = useState<any[]>([]);
-  const [summary, setSummary] = useState<any>(null);
   const [notificationsData, setNotificationsData] = useState<{
     counts: { total: number; notices: number; changeRequests: number; growth: number };
     notices: any[];
@@ -59,28 +56,63 @@ export default function DeveloperPage() {
   const [activeTab, setActiveTab] = useState<'ALL' | 'NOTICES' | 'CHANGE_REQUESTS' | 'GROWTH'>('ALL');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [readableNotice, setReadableNotice] = useState<any>(null);
+  const [completingCrId, setCompletingCrId] = useState<string | null>(null);
+  const [crActionError, setCrActionError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const handleMarkChangeCompleted = async (cr: any) => {
+    if (!cr?.submissionId) return;
+    setCompletingCrId(cr.id);
+    setCrActionError(null);
+    try {
+      const res = await fetch(`/api/developer/change-requests/${cr.submissionId}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCrActionError(data.error || 'Could not mark change as completed.');
+        return;
+      }
+      const notifRes = await fetch('/api/developer/notifications', { cache: 'no-store' });
+      const notifData = await notifRes.json().catch(() => null);
+      if (notifData?.success) {
+        setNotificationsData(notifData);
+      }
+    } catch {
+      setCrActionError('Network error while marking change completed.');
+    } finally {
+      setCompletingCrId(null);
+    }
+  };
 
   // Load authenticated developer stats & notifications
   useEffect(() => {
     if (isAuthenticated) {
       setLoading(true);
+      setLoadError(null);
       Promise.all([
-        fetch('/api/developer/games').then((r) => r.json()).catch(() => ({ games: [] })),
-        fetch('/api/developer/payouts').then((r) => r.json()).catch(() => ({ summary: null })),
-        fetch('/api/developer/notifications').then((r) => r.json()).catch(() => ({
-          counts: { total: 0, notices: 0, changeRequests: 0, growth: 0 },
-          notices: [],
-          changeRequests: [],
-          growth: [],
-        })),
+        fetch('/api/developer/games').then(async (r) => {
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || 'Failed to load studio games.');
+          return j;
+        }),
+        fetch('/api/developer/notifications').then(async (r) => {
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || 'Failed to load notifications.');
+          return j;
+        }),
       ])
-        .then(([gamesData, payoutsData, notifData]) => {
+        .then(([gamesData, notifData]) => {
           setGames(gamesData.games || []);
-          setSummary(payoutsData.summary || null);
           if (notifData.success) {
             setNotificationsData(notifData);
           }
+        })
+        .catch((err: any) => {
+          setLoadError(err?.message || 'Unable to load developer studio data. Please refresh.');
         })
         .finally(() => {
           setLoading(false);
@@ -115,7 +147,7 @@ export default function DeveloperPage() {
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed mb-6">
             Your current active session is registered as a <span className="font-mono text-indigo-700 font-bold bg-indigo-50 px-1 py-0.5 rounded">PLAYER</span>.
-            To publish HTML5/WebGL games and earn revenue, complete creator onboarding or sign into your developer studio account.
+            To publish HTML5/WebGL games and manage builds, complete creator onboarding or sign into your developer studio account.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link href="/developer/auth/login" className="w-full">
@@ -136,16 +168,14 @@ export default function DeveloperPage() {
     // Dynamic metrics computation from live database records
     const totalPlays = games.reduce((acc, g) => acc + (g.totalPlays || 0), 0);
     const totalPlaytimeMinutes = games.reduce((acc, g) => {
-      return acc + (g.totalPlayMinutes || Math.round((g.totalPlays || 0) * 4.5));
+      return acc + (g.totalPlayMinutes || 0);
     }, 0);
     const playtimeHours = Math.round((totalPlaytimeMinutes / 60) * 10) / 10;
 
     // Real published games count: "jo game website par live hai"
     const publishedGames = games.filter((g) => g.status === 'PUBLISHED');
     const publishedGamesCount = publishedGames.length;
-
-    // Cumulative creator revenue (INR)
-    const totalEarned = summary?.totalEarned ?? 1540.0;
+    const reviewGamesCount = games.filter((g) => g.status !== 'PUBLISHED').length;
 
     // Combined stream of notifications
     const allNotices = (notificationsData.notices || []).filter((n) => !dismissedIds.has(n.id));
@@ -201,11 +231,17 @@ export default function DeveloperPage() {
           </div>
         </div>
 
+        {loadError && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+            {loadError}
+          </div>
+        )}
+
         {/* =========================================================================
             SECTION 1: CORE METRIC BOXES ("chote chote boxex me")
             1. Total publish Games (jo game website par live hai)
             2. Total games Playtime (0 hrs Across 0 verified player sessions)
-            3. Total Revenue
+            3. Catalog Builds & QA Pipeline
             ========================================================================= */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {/* BOX 1: Total Published Games (jo game website par live hai) */}
@@ -295,41 +331,40 @@ export default function DeveloperPage() {
             </div>
           </div>
 
-          {/* BOX 3: Total Revenue */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs relative overflow-hidden flex flex-col justify-between hover:border-emerald-300 transition-all">
+          {/* BOX 3: Studio Catalog Builds */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs relative overflow-hidden flex flex-col justify-between hover:border-purple-300 transition-all">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                    Total Revenue
+                    Studio Catalog Builds
                   </span>
-                  <span className="text-[10px] text-emerald-700 font-semibold font-mono">
-                    In-Game Ads Share Only (50% Organic / 70% Referral)
+                  <span className="text-[10px] text-purple-700 font-semibold font-mono">
+                    ( Live + Review Pipeline )
                   </span>
                 </div>
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-                  <IndianRupee className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+                  <Layers className="w-4 h-4" />
                 </div>
               </div>
 
               <div className="font-heading font-black text-3xl sm:text-4xl text-slate-900 font-mono tracking-tight">
-                ₹{totalEarned.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {games.length}
               </div>
 
               <p className="text-xs text-slate-600 leading-snug">
-                Developer earnings are derived exclusively from verified in-game video and interstitial ad impressions (preroll, midroll, rewarded). Website banners are excluded.
+                {publishedGamesCount} published live and {reviewGamesCount} pending or in review.
               </p>
             </div>
 
             <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
               <Link
-                href="/developer/payouts"
-                className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
+                href="/developer/games"
+                className="text-purple-700 hover:text-purple-800 font-semibold flex items-center gap-1"
               >
-                <span>Payout Ledger & History</span>
+                <span>Manage Builds & QA</span>
                 <ArrowRight className="w-3 h-3" />
               </Link>
-              <span className="text-[10px] font-mono text-slate-400">Net-30 Finalized</span>
             </div>
           </div>
         </div>
@@ -355,7 +390,7 @@ export default function DeveloperPage() {
                   )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  Official admin notices, game build change requests, and playtime/earnings milestone alerts.
+                  Official admin notices, game build change requests, and playtime growth milestone alerts.
                 </p>
               </div>
             </div>
@@ -501,6 +536,11 @@ export default function DeveloperPage() {
               ))}
 
             {/* 2. CHANGE / UPDATE REQUEST STREAM (Open that specific game's form to modify & resubmit to Admin) */}
+            {crActionError && (
+              <div className="mx-5 mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {crActionError}
+              </div>
+            )}
             {(activeTab === 'ALL' || activeTab === 'CHANGE_REQUESTS') &&
               allChangeRequests.map((cr) => (
                 <div
@@ -508,7 +548,7 @@ export default function DeveloperPage() {
                   className={`p-5 sm:p-6 transition-colors flex flex-col md:flex-row md:items-start justify-between gap-4 ${
                     cr.type === 'BUILD_REJECTED'
                       ? 'bg-rose-50/40 hover:bg-rose-50/70 border-l-4 border-rose-500'
-                      : cr.type === 'APPROVAL_NOTICE'
+                      : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
                       ? 'bg-emerald-50/30 hover:bg-emerald-50/60 border-l-4 border-emerald-500'
                       : cr.type === 'PENDING_ADMIN_REVIEW'
                       ? 'bg-indigo-50/30 hover:bg-indigo-50/60 border-l-4 border-indigo-500'
@@ -520,7 +560,7 @@ export default function DeveloperPage() {
                       className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 border ${
                         cr.type === 'BUILD_REJECTED'
                           ? 'bg-rose-100 border-rose-200 text-rose-700'
-                          : cr.type === 'APPROVAL_NOTICE'
+                          : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
                           ? 'bg-emerald-100 border-emerald-200 text-emerald-700'
                           : cr.type === 'PENDING_ADMIN_REVIEW'
                           ? 'bg-indigo-100 border-indigo-200 text-indigo-700'
@@ -529,7 +569,7 @@ export default function DeveloperPage() {
                     >
                       {cr.type === 'BUILD_REJECTED' ? (
                         <AlertTriangle className="w-5 h-5" />
-                      ) : cr.type === 'APPROVAL_NOTICE' ? (
+                      ) : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED' ? (
                         <CheckCircle2 className="w-5 h-5" />
                       ) : cr.type === 'PENDING_ADMIN_REVIEW' ? (
                         <Clock className="w-5 h-5" />
@@ -544,14 +584,16 @@ export default function DeveloperPage() {
                           className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md uppercase tracking-wider border ${
                             cr.type === 'BUILD_REJECTED'
                               ? 'bg-rose-100 text-rose-800 border-rose-200'
-                              : cr.type === 'APPROVAL_NOTICE'
+                              : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
                               ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
                               : cr.type === 'PENDING_ADMIN_REVIEW'
                               ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
                               : 'bg-amber-100 text-amber-800 border-amber-200'
                           }`}
                         >
-                          {cr.severity}
+                          {cr.type === 'CHANGE_COMPLETED'
+                            ? 'CHANGE COMPLETED • SENT TO ADMIN'
+                            : cr.severity}
                         </span>
                         <span className="text-slate-400 text-xs font-mono">•</span>
                         <span className="text-slate-500 text-xs">{cr.timeAgo}</span>
@@ -568,6 +610,9 @@ export default function DeveloperPage() {
                           <img
                             src={cr.gameThumbnail}
                             alt=""
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                            }}
                             className="w-12 h-8 rounded-lg object-cover bg-slate-100 border border-slate-200 shrink-0"
                           />
                         )}
@@ -583,14 +628,56 @@ export default function DeveloperPage() {
                         </div>
                       </div>
 
-                      {/* Admin Note / Review Feedback Card */}
-                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs text-slate-700 space-y-1">
-                        <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider font-mono">
-                          Admin Review Feedback & Action Required:
-                        </span>
-                        <p className="leading-relaxed whitespace-pre-line text-slate-800 font-medium">
-                          {cr.adminNote}
-                        </p>
+                      {/* Admin Note / Review Feedback Card + "Change has been completed" action underneath */}
+                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs text-slate-700 space-y-3">
+                        <div className="space-y-1">
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider font-mono">
+                            Admin Review Feedback & Action Required:
+                          </span>
+                          <p className="leading-relaxed whitespace-pre-line text-slate-800 font-medium">
+                            {cr.adminNote}
+                          </p>
+                        </div>
+
+                        {cr.type === 'CHANGE_REQUESTED' && cr.submissionId && (
+                          <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <span className="text-[11px] text-slate-500">
+                              Done updating the game manually? Notify Admin to move this into Change Complete:
+                            </span>
+                            <button
+                              type="button"
+                              disabled={completingCrId === cr.id}
+                              onClick={() => handleMarkChangeCompleted(cr)}
+                              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {completingCrId === cr.id
+                                  ? 'Updating...'
+                                  : 'Change has been completed'}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
+                        {cr.type === 'CHANGE_COMPLETED' && (
+                          <div className="pt-2.5 border-t border-emerald-100 flex items-center justify-between gap-2 text-[11px] text-emerald-700 font-semibold">
+                            <span className="flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>
+                                Change has been completed — Moved to Admin Change Complete queue
+                              </span>
+                            </span>
+                            {cr.changeCompletedAt && (
+                              <span className="text-[10px] font-mono text-emerald-600 shrink-0">
+                                {new Date(cr.changeCompletedAt).toLocaleDateString('en-IN', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -611,7 +698,7 @@ export default function DeveloperPage() {
                       className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer ${
                         cr.type === 'BUILD_REJECTED'
                           ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                          : cr.type === 'APPROVAL_NOTICE'
+                          : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : cr.type === 'PENDING_ADMIN_REVIEW'
                           ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
@@ -635,7 +722,7 @@ export default function DeveloperPage() {
                 </div>
               ))}
 
-            {/* 3. GROWTH & EARNINGS NOTIFICATIONS ("notification me user ke kisi game ki jada playtime or har game ka player ke game change karne ke baad us game ki earning") */}
+            {/* 3. GROWTH & MILESTONE NOTIFICATIONS */}
             {(activeTab === 'ALL' || activeTab === 'GROWTH') &&
               allGrowth.map((growth) => (
                 <div
@@ -646,8 +733,6 @@ export default function DeveloperPage() {
                     <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
                       {growth.type === 'PLAYTIME_SPIKE' ? (
                         <Flame className="w-5 h-5 text-amber-500" />
-                      ) : growth.type === 'REVENUE_SPIKE' ? (
-                        <IndianRupee className="w-5 h-5 text-emerald-600" />
                       ) : (
                         <TrendingUp className="w-5 h-5 text-indigo-600" />
                       )}
@@ -755,8 +840,11 @@ export default function DeveloperPage() {
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
                           <img
-                            src={g.thumbnailUrl}
+                            src={g.thumbnailUrl || '/images/placeholders/thumb.png'}
                             alt=""
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                            }}
                             className="w-12 h-8 rounded-lg object-cover bg-slate-100 border border-slate-200"
                           />
                           <div>
@@ -774,6 +862,8 @@ export default function DeveloperPage() {
                             className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                               g.status === 'PUBLISHED'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : g.status === 'UNPUBLISHED'
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
                                 : g.status === 'QA_TESTING' || g.status === 'SUBMITTED'
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : g.status === 'CHANGES_REQUESTED' || g.status === 'REJECTED'
@@ -782,7 +872,11 @@ export default function DeveloperPage() {
                             }`}
                           >
                             {g.status === 'PUBLISHED' && <CheckCircle2 className="w-3 h-3" />}
-                            {g.status}
+                            {g.status === 'UNPUBLISHED'
+                              ? 'Paused by Admin'
+                              : g.status === 'REJECTED'
+                              ? 'REJECTED (Re-upload Build)'
+                              : g.status}
                           </span>
                           {g.status === 'PUBLISHED' && (
                             <span className="text-[9px] text-emerald-600 font-semibold font-mono">
@@ -829,7 +923,7 @@ export default function DeveloperPage() {
               <Gamepad2 className="w-10 h-10 text-slate-300 mx-auto" />
               <p className="text-sm font-semibold text-slate-700">No games uploaded yet</p>
               <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Upload your first HTML5 or WebGL game to start earning in-game ad revenue and reaching players.
+                Upload your first HTML5 or WebGL game build to publish on the GameVerse catalog and reach players.
               </p>
               <Link href="/developer/submit" className="inline-block mt-2">
                 <Button variant="primary" className="bg-indigo-600 hover:bg-indigo-500">
@@ -959,7 +1053,7 @@ export default function DeveloperPage() {
             </h1>
 
             <p className="text-slate-600 text-base sm:text-lg leading-relaxed max-w-2xl mx-auto">
-              Join thousands of indie developers and studios publishing HTML5, WebGL, and WASM games on GameVerse. Zero server costs, transparent in-game ad revenue sharing, and direct instant payouts.
+              Join independent developers and studios publishing HTML5, WebGL, and WASM games on GameVerse. Zero server costs, sandboxed CDN delivery, and instant release pipelines.
             </p>
 
             {/* CTA Group */}
@@ -987,11 +1081,11 @@ export default function DeveloperPage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-xs space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-              <IndianRupee className="w-6 h-6" />
+              <ShieldCheck className="w-6 h-6" />
             </div>
-            <h3 className="font-heading font-bold text-lg text-slate-900">In-Game Ad Revenue Share</h3>
+            <h3 className="font-heading font-bold text-lg text-slate-900">Sandboxed Build Pipeline</h3>
             <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
-              Earn strictly from in-game preroll, interstitial, and rewarded ad placements (50% organic / 70% referral of net in-game ad revenue). Website outer banners are excluded. Net-30 bank wire and UPI payouts.
+              Submit ZIP bundles with automated manifest scanning, CSP isolation, versioned releases, and instant QA rollback controls.
             </p>
           </div>
 
@@ -1011,7 +1105,7 @@ export default function DeveloperPage() {
             </div>
             <h3 className="font-heading font-bold text-lg text-slate-900">Real-Time Telemetry</h3>
             <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
-              Inspect session lengths, active playtime, eCPM performance, and player demographics with automated bot and invalid traffic filtration.
+              Inspect session lengths, active playtime, device breakdown, and player retention with automated bot and invalid traffic filtration.
             </p>
           </div>
         </div>

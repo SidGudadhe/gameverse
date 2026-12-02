@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '../../../../lib/security/middleware';
+import { checkRateLimit, requireAuth } from '../../../../lib/security/middleware';
 import { gvDb } from '../../../../lib/database';
 
 export const dynamic = 'force-dynamic';
@@ -12,13 +12,16 @@ export async function GET(req: NextRequest) {
     const totalWins = gvDb.getPlayerTotalWins(user!.userId, 5);
     const allWins = gvDb.getPlayerGameWins(user!.userId);
 
-    return NextResponse.json({
-      success: true,
-      totalWins,
-      totalWinnings: totalWins,
-      minPlayMinutesRequired: 5,
-      wins: allWins,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        totalWins,
+        totalWinnings: totalWins,
+        minPlayMinutesRequired: 5,
+        wins: allWins,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: any) {
     console.error('Error fetching player game wins:', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -30,30 +33,42 @@ export async function POST(req: NextRequest) {
     const { user, errorResponse } = requireAuth(req);
     if (errorResponse) return errorResponse;
 
+    const rate = checkRateLimit(`player_win:${user!.userId}`, 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json({ error: 'Too many win submission requests.' }, { status: 429 });
+    }
+
     const userAgent = req.headers.get('user-agent') || '';
     const rawIp = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '127.0.0.1';
 
-    const body = await req.json().catch(() => ({}));
-    const { gameId, sessionToken, playSeconds = 0, score } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+    const { gameId, sessionToken, playSeconds = 0, score } = body as Record<string, any>;
 
-    if (!gameId) {
-      return NextResponse.json({ error: 'gameId is required.' }, { status: 400 });
+    if (!gameId || typeof gameId !== 'string' || !gameId.trim() || gameId.length > 128) {
+      return NextResponse.json({ error: 'Valid gameId string is required.' }, { status: 400 });
     }
 
-    const game = gvDb.getGameById(gameId) || gvDb.getGameBySlug(gameId);
-    if (!game) {
+    const cleanId = gameId.trim();
+    const game = gvDb.getGameById(cleanId) || gvDb.getGameBySlug(cleanId);
+    if (!game || game.status !== 'PUBLISHED') {
       return NextResponse.json({ error: 'Game not found.' }, { status: 404 });
     }
+
+    const validScore = typeof score === 'number' && Number.isFinite(score) && score >= 0 ? score : undefined;
+    const validPlaySeconds = typeof playSeconds === 'number' && Number.isFinite(playSeconds) && playSeconds >= 0 ? playSeconds : 0;
 
     // Enterprise Backend Anti-Cheat & Anti-Bot Verification
     const verification = gvDb.verifyAndRecordSessionWin({
       userId: user!.userId,
       gameId: game.id,
-      sessionToken,
-      score: typeof score === 'number' ? score : undefined,
+      sessionToken: typeof sessionToken === 'string' ? sessionToken : undefined,
+      score: validScore,
       userAgent,
       ip: rawIp,
-      playSeconds: Number(playSeconds) || 0,
+      playSeconds: validPlaySeconds,
     });
 
     if (!verification.success) {

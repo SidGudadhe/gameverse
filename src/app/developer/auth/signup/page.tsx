@@ -14,7 +14,6 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
-  IndianRupee,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -38,7 +37,7 @@ export default function DeveloperSignupPage() {
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!termsAgreed) {
-      setError('You must accept the GameVerse Creator Terms & Monetization Agreement before you can create an account and proceed.');
+      setError('You must accept the GameVerse Creator Publishing Agreement before you can create an account and proceed.');
       return;
     }
     setLoading(true);
@@ -97,7 +96,7 @@ export default function DeveloperSignupPage() {
             Register Game Studio
           </h1>
           <p className="text-xs text-slate-500">
-            Join the GameVerse Creator Network. Upload HTML5/WebGL games, monetize with automated ad payouts, and manage releases.
+            Join the GameVerse Creator Network. Upload HTML5/WebGL games, inspect build telemetry, and manage live releases.
           </p>
         </div>
 
@@ -132,7 +131,7 @@ export default function DeveloperSignupPage() {
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. PixelForge Studios"
+            placeholder="e.g. Horizon Indie Studio"
             leftIcon={<User className="w-4 h-4" />}
           />
 
@@ -142,7 +141,7 @@ export default function DeveloperSignupPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="creator@pixelforge.com"
+            placeholder="studio@example.com"
             leftIcon={<Mail className="w-4 h-4" />}
           />
 
@@ -186,7 +185,7 @@ export default function DeveloperSignupPage() {
                   </div>
                   <div>
                     <h4 className="font-bold text-slate-900 text-xs">
-                      Creator Agreement & Monetization Policy
+                      Creator Distribution & Publishing Agreement
                     </h4>
                     <span className="text-[10px] text-indigo-700 font-semibold font-mono">
                       Version v1.0-2026 • Mandatory Agreement
@@ -207,10 +206,10 @@ export default function DeveloperSignupPage() {
               {/* Agreement Key Terms Summary */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
                 <div className="flex items-start gap-1.5 p-2 rounded-xl bg-white/80 border border-indigo-100">
-                  <IndianRupee className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold text-slate-900 block">70% Net Revenue Share</span>
-                    <span className="text-slate-500 text-[10px]">Instant Bank & UPI payouts with ₹500 threshold.</span>
+                    <span className="font-semibold text-slate-900 block">100% IP Ownership</span>
+                    <span className="text-slate-500 text-[10px]">Creators keep full ownership of builds, art, and source code.</span>
                   </div>
                 </div>
 
@@ -227,10 +226,10 @@ export default function DeveloperSignupPage() {
               {showFullAgreement && (
                 <div className="max-h-48 overflow-y-auto bg-white p-3.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-2 font-mono leading-relaxed mt-2 shadow-inner">
                   <p className="font-bold text-slate-900">
-                    1. REVENUE SHARE & MONETIZATION
+                    1. HOSTING & EDGE DELIVERY LICENSE
                   </p>
                   <p>
-                    Net game revenue is distributed via automated double-entry ledger calculation (Gross Ad Revenue minus verified network processing deductions). Minimum payout threshold is ₹500 INR via direct Bank/UPI transfer.
+                    GameVerse provides isolated sandboxed web hosting and edge CDN asset distribution for approved HTML5, WebGL, and WebAssembly game packages submitted by your studio.
                   </p>
                   <p className="font-bold text-slate-900 pt-1">
                     2. INTELLECTUAL PROPERTY & AI DISCLOSURE

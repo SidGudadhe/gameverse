@@ -23,7 +23,7 @@ export default function DeveloperTermsPage() {
             Developer Studio Terms of Service
           </h1>
           <p className="text-slate-600 text-sm">
-            Rules, obligations, and service level standards governing your use of the GameVerse Developer Workspace, build deployment pipeline, telemetry endpoints, and payout requests.
+            Rules, obligations, and service level standards governing your use of the GameVerse Developer Workspace, build deployment pipeline, and telemetry endpoints.
           </p>
         </div>
       </div>
@@ -36,7 +36,7 @@ export default function DeveloperTermsPage() {
             <h2>Studio Account & Workspace Access</h2>
           </div>
           <p>
-            Developer accounts are granted solely for the development, publication, versioning, and monetization of web-based games. Developers are responsible for maintaining the confidentiality of their credentials and all activities executed within their workspace.
+            Developer accounts are granted solely for the development, publication, versioning, and operation of web-based games. Developers are responsible for maintaining the confidentiality of their credentials and all activities executed within their workspace.
           </p>
           <p>
             Account credentials may not be shared outside your designated studio team. GameVerse reserves the right to suspend any developer account engaged in malicious activity or credential sharing.
@@ -53,7 +53,7 @@ export default function DeveloperTermsPage() {
             Games published on GameVerse communicate with the runtime host via the standardized postMessage protocol (<code className="text-xs bg-slate-100 text-indigo-700 px-1 py-0.5 rounded font-mono border border-slate-200">GV_READY, GV_PAUSE, GV_RESUME, GV_WIN, GV_GAME_OVER</code>).
           </p>
           <p>
-            Developers agree not to tamper with, simulate, or spoof telemetry signals, ad completion callbacks, or player session pings. Any automated manipulation of game events to inflate gameplay minutes or ad revenue is strictly prohibited.
+            Developers agree not to tamper with, simulate, or spoof telemetry signals, SDK lifecycle callbacks, or player session pings. Any automated manipulation of game events to inflate gameplay minutes or metrics is strictly prohibited.
           </p>
         </section>
 
@@ -71,14 +71,14 @@ export default function DeveloperTermsPage() {
           </p>
         </section>
 
-        {/* Section 4: Revenue & Tax Compliance */}
+        {/* Section 4: Catalog Ownership & Compliance */}
         <section className="space-y-3 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
           <div className="flex items-center gap-2.5 text-slate-900 font-heading font-bold text-lg">
             <span className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center text-sm font-mono font-bold">4</span>
-            <h2>Disbursements, KYC & Tax Compliance</h2>
+            <h2>Version Updates, Archival & Statutory Compliance</h2>
           </div>
           <p>
-            Payout disbursements are conducted in INR (Indian Rupees) via Direct Bank Transfer or UPI VPA. Developers are solely responsible for all applicable income taxes, GST, and statutory reporting obligations in their local jurisdiction.
+            Developers retain full ownership of uploaded intellectual property and may push updated game versions or request catalog archival at any time. All statutory tax and business registration compliance remains the sole responsibility of the studio owner.
           </p>
         </section>
       </div>

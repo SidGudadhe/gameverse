@@ -43,9 +43,9 @@ export async function GET(req: NextRequest) {
       count: enriched.length,
       data: enriched,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: `Failed to fetch referral campaigns: ${err.message}` },
+      { error: 'Failed to fetch referral campaigns.' },
       { status: 500 }
     );
   }
@@ -56,14 +56,17 @@ export async function POST(req: NextRequest) {
     const { user, errorResponse } = requireRole(req, 'DEVELOPER');
     if (errorResponse) return errorResponse;
 
-    const body = await req.json();
-    const { gameId, campaignName = 'Promotion Campaign', bonusPercent = 20 } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { gameId, campaignName = 'Promotion Campaign', bonusPercent = 20 } = body as Record<string, any>;
 
-    if (!gameId) {
+    if (!gameId || typeof gameId !== 'string') {
       return NextResponse.json({ error: 'gameId is required.' }, { status: 400 });
     }
 
-    // Check game ownership (tenant isolation)
+    // Check game ownership (tenant isolation) & published status
     const game = gvDb.getGameById(gameId);
     if (!game || game.developerId !== user!.userId) {
       return NextResponse.json(
@@ -71,14 +74,27 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (game.status !== 'PUBLISHED') {
+      return NextResponse.json(
+        { error: 'Referral campaigns can only be created for published games.' },
+        { status: 400 }
+      );
+    }
+
+    const safeCampaignName =
+      typeof campaignName === 'string' && campaignName.trim()
+        ? campaignName.trim().replace(/[<>]/g, '').slice(0, 80)
+        : 'Promotion Campaign';
+    const rawBonus = typeof bonusPercent === 'number' && Number.isFinite(bonusPercent) ? bonusPercent : 20;
+    const safeBonusPercent = Math.max(0, Math.min(20, rawBonus));
 
     const token = generateReferralToken(game.slug);
 
     const link = gvDb.createReferralLink({
       gameId,
       creatorId: user!.userId,
-      campaignName,
-      bonusPercent,
+      campaignName: safeCampaignName,
+      bonusPercent: safeBonusPercent,
       customToken: token,
     });
 
@@ -93,9 +109,9 @@ export async function POST(req: NextRequest) {
         shareUrls,
       },
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: `Failed to create referral campaign: ${err.message}` },
+      { error: 'Failed to create referral campaign.' },
       { status: 500 }
     );
   }

@@ -7,13 +7,10 @@ import { Game } from '@/types';
 
 interface GameCardProps {
   game: Game;
-  aspect?: '16/9' | '4/3';
 }
 
-export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
-  const [isHovered, setIsHovered] = useState(false);
+export default function GameCard({ game }: GameCardProps) {
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
-  const [videoLoaded, setVideoLoaded] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -22,8 +19,6 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
   const videoSrc = game.gameplayVideoUrl || game.previewVideoUrl;
 
   const handleMouseEnter = () => {
-    setIsHovered(true);
-
     if (videoSrc && !videoError) {
       // 180ms hover debounce: optimal delay to avoid thrashing on fast mouse traversal
       hoverTimerRef.current = setTimeout(() => {
@@ -33,7 +28,6 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
   };
 
   const handleMouseLeave = () => {
-    setIsHovered(false);
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
@@ -82,8 +76,15 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
       <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
         {/* Base Poster Thumbnail Image */}
         <img
-          src={game.thumbnailUrl}
+          src={game.thumbnailUrl || '/images/placeholders/thumb.png'}
           alt={game.title}
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (!img.dataset.fallbackApplied) {
+              img.dataset.fallbackApplied = '1';
+              img.src = '/images/placeholders/thumb.png';
+            }
+          }}
           className={`w-full h-full object-cover transition-all duration-300 ease-out ${
             isVideoPlaying ? 'opacity-0 scale-100' : 'opacity-100 group-hover:scale-105'
           }`}
@@ -100,16 +101,15 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
             playsInline
             preload="metadata"
             data-testid="gamecard-hover-video"
-            onLoadedData={() => setVideoLoaded(true)}
             onError={() => setVideoError(true)}
-            className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-300 z-1 ${
+            className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-300 z-[1] ${
               isVideoPlaying ? 'opacity-100' : 'opacity-0'
             }`}
           />
         )}
 
         {/* Subtle Dark Vignette / Gradient */}
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-900/50 via-transparent to-transparent pointer-events-none z-2" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-900/50 via-transparent to-transparent pointer-events-none z-[2]" />
 
         {/* Top Badges Row: Category/Featured + Veg/Non-Veg + Player Mode (Singleplayer / Multiplayer) */}
         <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap z-10 pointer-events-none">
@@ -191,7 +191,7 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
 
         {/* Hover Game Controller Overlay (Shows when not playing video or before video kicks in) */}
         {!isVideoPlaying && (
-          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-indigo-950/20 backdrop-blur-[1px] transition-all duration-200 pointer-events-none z-3">
+          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-indigo-950/20 backdrop-blur-[1px] transition-all duration-200 pointer-events-none z-[3]">
             <div className="w-14 h-14 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-600/40 group-hover:scale-110 transition-transform">
               <Gamepad2 className="w-7 h-7" />
             </div>
@@ -213,11 +213,11 @@ export default function GameCard({ game, aspect = '16/9' }: GameCardProps) {
         <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-500">
           <div className="flex items-center gap-1">
             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-            <span className="font-semibold text-slate-700">{game.rating.toFixed(1)}</span>
+            <span className="font-semibold text-slate-700">{(game.rating ?? 0).toFixed(1)}</span>
           </div>
           <div className="flex items-center gap-1 text-[11px] text-slate-500">
             <Users className="w-3.5 h-3.5 text-slate-400" />
-            <span>{(game.totalPlays / 1000).toFixed(1)}k plays</span>
+            <span>{((game.totalPlays ?? 0) / 1000).toFixed(1)}k plays</span>
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/security/middleware';
+import { sanitizePlainText } from '@/lib/community';
 import { gvDb } from '@/lib/database';
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -9,17 +10,52 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (errorResponse) return errorResponse;
     if (!user) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
-    const submission = gvDb.getSubmissionById(params.id);
+    const submission = gvDb.ensureSubmissionForIdOrGame(params.id);
     if (!submission) {
       return NextResponse.json({ success: false, error: 'Submission not found.' }, { status: 404 });
     }
 
-    const body = await req.json();
-    const { decision, notes, rejectionReason, quarantineReason, targetVersionId } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const {
+      decision,
+      notes: rawNotes,
+      changeDetails: rawChangeDetails,
+      changeReason: rawChangeReason,
+      reason: rawBodyReason,
+      pausePublish,
+      unpublishOnRequest,
+      directRejectGame,
+      rejectionReason: rawRejectionReason,
+      quarantineReason: rawQuarantineReason,
+      targetVersionId,
+    } = body as Record<string, any>;
 
-    if (!['APPROVE', 'REQUEST_CHANGES', 'REJECT', 'QUARANTINE', 'ADMIN_ROLLBACK'].includes(decision)) {
+    const notes = sanitizePlainText(rawNotes, 2000) || undefined;
+    const changeDetails = sanitizePlainText(rawChangeDetails, 2000) || undefined;
+    const changeReason = sanitizePlainText(rawChangeReason, 2000) || undefined;
+    const bodyReason = sanitizePlainText(rawBodyReason, 2000) || undefined;
+    const rejectionReason = sanitizePlainText(rawRejectionReason, 2000) || undefined;
+    const quarantineReason = sanitizePlainText(rawQuarantineReason, 2000) || undefined;
+
+    if (
+      ![
+        'APPROVE',
+        'UNPAUSE',
+        'REQUEST_CHANGES',
+        'REJECT',
+        'QUARANTINE',
+        'ADMIN_ROLLBACK',
+      ].includes(decision)
+    ) {
       return NextResponse.json(
-        { success: false, error: 'Invalid review decision. Must be APPROVE, REQUEST_CHANGES, REJECT, QUARANTINE, or ADMIN_ROLLBACK.' },
+        {
+          success: false,
+          error:
+            'Invalid review decision. Must be APPROVE, UNPAUSE, REQUEST_CHANGES, REJECT, QUARANTINE, or ADMIN_ROLLBACK.',
+        },
         { status: 400 }
       );
     }
@@ -30,10 +66,23 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     let updatedVersion: any = null;
 
     if (decision === 'APPROVE') {
+      const existingGame = gvDb.getGameById(submission.gameId);
+      if (submission.status === 'REJECTED' || existingGame?.status === 'REJECTED') {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'Rejected builds cannot be approved directly. The developer must upload a fresh game build archive first.',
+          },
+          { status: 400 }
+        );
+      }
+
       // 1. Update Submission
       updatedSubmission = gvDb.updateSubmissionStatus(params.id, 'APPROVED', {
         reviewedBy: user.name || 'System Moderator',
         manualNotes: notes || 'Verified sandbox compatibility, responsive viewport, and safety.',
+        isPublishPaused: false,
       });
 
       // 2. Update Version to PUBLISHED
@@ -42,12 +91,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         publishedAt: now,
       });
 
-      // 3. Update Game to PUBLISHED and set current version
+      // 3. Update Game to PUBLISHED, record publish timestamp (preserving original if already live), and set active version
       updatedGame = gvDb.updateGame(submission.gameId, {
         status: 'PUBLISHED',
-        publishedAt: now,
+        publishedAt: existingGame?.status === 'PUBLISHED' ? (existingGame.publishedAt || now) : now,
         currentVersionId: submission.versionId,
       });
+
+      gvDb.resolveOpenChangeRequestsForGame(submission.gameId, params.id);
 
       // 4. Audit Log
       gvDb.logAudit({
@@ -64,53 +115,149 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         },
         ipAddress: '127.0.0.1',
       });
-    } else if (decision === 'REQUEST_CHANGES') {
-      if (!notes) {
+    } else if (decision === 'UNPAUSE') {
+      const existingGame = gvDb.getGameById(submission.gameId);
+      if (!existingGame) {
         return NextResponse.json(
-          { success: false, error: 'Feedback notes explaining requested changes are required.' },
+          { success: false, error: 'Game record not found.' },
+          { status: 404 }
+        );
+      }
+      if (existingGame.status === 'REJECTED' || submission.status === 'REJECTED') {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'Rejected games cannot be unpaused directly. The developer must upload a new game build archive first.',
+          },
           { status: 400 }
         );
       }
 
-      // 1. Update Submission
-      updatedSubmission = gvDb.updateSubmissionStatus(params.id, 'CHANGES_REQUESTED', {
+      updatedSubmission = gvDb.updateSubmissionStatus(params.id, 'APPROVED', {
         reviewedBy: user.name || 'System Moderator',
-        manualNotes: notes,
+        manualNotes:
+          notes ||
+          submission.manualNotes ||
+          'Unpaused by Admin and restored live to the Player website.',
+        isPublishPaused: false,
       });
 
-      // 2. Update candidate Version status; keep an already-PUBLISHED game online if another live version is active
-      updatedVersion = gvDb.updateVersion(submission.versionId, {
-        status: 'CHANGES_REQUESTED',
+      const targetLiveVersionId =
+        existingGame.currentVersionId || submission.versionId;
+      updatedVersion = gvDb.updateVersion(targetLiveVersionId, {
+        status: 'PUBLISHED',
+        publishedAt: now,
       });
+      if (submission.versionId && submission.versionId !== targetLiveVersionId) {
+        gvDb.updateVersion(submission.versionId, {
+          status: 'PUBLISHED',
+          publishedAt: now,
+        });
+      }
+
+      updatedGame = gvDb.updateGame(submission.gameId, {
+        status: 'PUBLISHED',
+        publishedAt: existingGame.publishedAt || now,
+        currentVersionId: targetLiveVersionId,
+      });
+
+      gvDb.resolveOpenChangeRequestsForGame(submission.gameId, params.id);
+
+      gvDb.logAudit({
+        actorId: user.userId,
+        actorName: user.name,
+        action: 'ADMIN_UNPAUSE_GAME',
+        targetType: 'GAME_SUBMISSION',
+        targetId: submission.id,
+        details: {
+          gameId: submission.gameId,
+          versionId: targetLiveVersionId,
+          gameTitle: submission.gameTitle,
+          notes,
+        },
+        ipAddress: '127.0.0.1',
+      });
+    } else if (decision === 'REQUEST_CHANGES') {
+      const whyToChange = String(changeReason || bodyReason || '').trim();
+      const whatToChange = String(
+        changeDetails || notes || (pausePublish || unpublishOnRequest ? whyToChange : '')
+      ).trim();
+      if (!whatToChange) {
+        return NextResponse.json(
+          { success: false, error: 'Please specify what needs to be changed in the game.' },
+          { status: 400 }
+        );
+      }
+
+      const combinedNotes =
+        whyToChange && whatToChange !== whyToChange
+          ? `Change: ${whatToChange}\nReason: ${whyToChange}`
+          : whatToChange;
       const existingGame = gvDb.getGameById(submission.gameId);
-      const hasDifferentLiveVersion = Boolean(
-        existingGame &&
-          existingGame.status === 'PUBLISHED' &&
-          existingGame.currentVersionId &&
-          existingGame.currentVersionId !== submission.versionId
-      );
-      updatedGame = hasDifferentLiveVersion
-        ? existingGame
-        : gvDb.updateGame(submission.gameId, {
+      const isAlreadyPublishedLive = existingGame?.status === 'PUBLISHED';
+      const shouldPausePublish = Boolean(pausePublish || unpublishOnRequest);
+
+      // 1. Update Submission with actionable change feedback + reason
+      updatedSubmission = gvDb.updateSubmissionStatus(params.id, 'CHANGES_REQUESTED', {
+        reviewedBy: user.name || 'System Moderator',
+        manualNotes: combinedNotes,
+        changeRequested: whatToChange,
+        changeReason: whyToChange || undefined,
+        isPublishPaused: shouldPausePublish,
+      });
+
+      // 2. If Admin selected Pause Publish -> immediately pause/unpublish game from Player Website;
+      //    otherwise keep an already-PUBLISHED game live while developer completes requested changes.
+      if (shouldPausePublish) {
+        updatedVersion = gvDb.updateVersion(submission.versionId, {
+          status: 'CHANGES_REQUESTED',
+        });
+        updatedGame = gvDb.updateGame(submission.gameId, {
+          status: 'UNPUBLISHED',
+        });
+      } else if (isAlreadyPublishedLive) {
+        if (existingGame?.currentVersionId !== submission.versionId) {
+          updatedVersion = gvDb.updateVersion(submission.versionId, {
             status: 'CHANGES_REQUESTED',
           });
+        } else {
+          updatedVersion = gvDb.getVersionById(submission.versionId);
+        }
+        updatedGame = existingGame;
+      } else {
+        updatedVersion = gvDb.updateVersion(submission.versionId, {
+          status: 'CHANGES_REQUESTED',
+        });
+        updatedGame = gvDb.updateGame(submission.gameId, {
+          status: 'CHANGES_REQUESTED',
+        });
+      }
 
       // 3. Audit Log
       gvDb.logAudit({
         actorId: user.userId,
         actorName: user.name,
-        action: 'REQUEST_CHANGES_GAME',
+        action: shouldPausePublish ? 'PAUSE_PUBLISH_AND_REQUEST_CHANGES' : 'REQUEST_CHANGES_GAME',
         targetType: 'GAME_SUBMISSION',
         targetId: submission.id,
         details: {
           gameId: submission.gameId,
           versionId: submission.versionId,
-          notes,
+          changeRequested: whatToChange,
+          changeReason: whyToChange,
+          pausedFromPlayerSite: shouldPausePublish,
         },
         ipAddress: '127.0.0.1',
       });
     } else if (decision === 'REJECT') {
-      const reason = rejectionReason || notes;
+      const whatToChange = String(changeDetails || '').trim();
+      const whyToChange = String(changeReason || bodyReason || '').trim();
+      const structuredNotes =
+        whatToChange && whyToChange
+          ? `Change: ${whatToChange}\nReason: ${whyToChange}`
+          : whatToChange || whyToChange || notes;
+      const reason = String(rejectionReason || structuredNotes || '').trim();
       if (!reason) {
         return NextResponse.json(
           { success: false, error: 'A clear rejection reason must be provided.' },
@@ -122,10 +269,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       updatedSubmission = gvDb.updateSubmissionStatus(params.id, 'REJECTED', {
         reviewedBy: user.name || 'System Moderator',
         rejectionReason: reason,
-        manualNotes: notes,
+        manualNotes: structuredNotes ? String(structuredNotes) : undefined,
+        changeRequested: whatToChange || undefined,
+        changeReason: whyToChange || undefined,
+        isPublishPaused: false,
       });
 
-      // 2. Update candidate Version status; keep an already-PUBLISHED game online if another live version is active
+      // 2. Update candidate Version status; reject entire game directly when requested or when active live version rejected
       updatedVersion = gvDb.updateVersion(submission.versionId, {
         status: 'REJECTED',
       });
@@ -136,11 +286,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           existingGame.currentVersionId &&
           existingGame.currentVersionId !== submission.versionId
       );
-      updatedGame = hasDifferentLiveVersion
-        ? existingGame
-        : gvDb.updateGame(submission.gameId, {
-            status: 'REJECTED',
-          });
+      updatedGame =
+        !directRejectGame && hasDifferentLiveVersion
+          ? existingGame
+          : gvDb.updateGame(submission.gameId, {
+              status: 'REJECTED',
+            });
 
       // 3. Audit Log
       gvDb.logAudit({
@@ -243,6 +394,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           { status: 404 }
         );
       }
+      if (targetVer.status === 'QUARANTINED') {
+        return NextResponse.json(
+          { success: false, error: 'Cannot roll back to a quarantined build version.' },
+          { status: 400 }
+        );
+      }
 
       const reason = notes || rejectionReason || 'Operational admin override rollback.';
       const currentGame = gvDb.getGameById(submission.gameId);
@@ -291,9 +448,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       game: updatedGame,
       version: updatedVersion,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Review processing failed: ${err.message}` },
+      { success: false, error: 'Review processing failed.' },
       { status: 500 }
     );
   }

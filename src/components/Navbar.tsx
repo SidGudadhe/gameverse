@@ -4,30 +4,11 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Gamepad2,
-  Code,
   ShieldCheck,
   Search,
-  Sparkles,
   User as UserIcon,
   Menu,
-  X,
-  Palette,
-  ExternalLink,
   LogOut,
-  FolderHeart,
-  History,
-  LayoutDashboard,
-  BarChart3,
-  IndianRupee,
-  ClipboardList,
-  FileText,
-  CheckCircle2,
-  Lock,
-  Layers,
-  ArrowRight,
-  Coins,
-  Wallet,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useSidebar } from '@/context/SidebarContext';
@@ -35,20 +16,18 @@ import GameVerseLogo from '@/components/ui/GameVerseLogo';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
 
 export default function Navbar() {
-  const pathname = usePathname();
+  const pathname = usePathname() || '/';
   const { user, isAuthenticated, role, logout, openAuthModal } = useAuth();
   const { toggleCollapse, toggleMobile, isCollapsed } = useSidebar();
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // 1. Hide Navbar completely inside sandboxed game runner iframes
-  if (pathname.startsWith('/sandbox')) {
+  // 1. Hide Navbar completely inside sandboxed game runner iframes and shared QA play-test pages
+  if (pathname.startsWith('/sandbox') || pathname.startsWith('/play-test')) {
     return null;
   }
 
   const isDevPortal = pathname.startsWith('/developer');
   const isAdminPortal = pathname.startsWith('/admin');
-  const isDesignPortal = pathname.startsWith('/design-system');
 
   // =========================================================================
   // PORTAL A: DEVELOPER STUDIO WEBSITE NAVBAR
@@ -211,7 +190,7 @@ export default function Navbar() {
             <input
               type="text"
               name="q"
-              placeholder="Search 1,000+ free browser games..."
+              placeholder="Search free browser games..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-slate-100 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all shadow-2xs"
@@ -266,14 +245,14 @@ export default function Navbar() {
             </div>
           )}
 
-          {/* Mobile Search/Menu Quick Trigger */}
-          <button
-            onClick={toggleMobile}
-            aria-label="Toggle navigation menu"
-            className="sm:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer border border-slate-200"
+          {/* Mobile Search Quick Link */}
+          <Link
+            href="/search"
+            aria-label="Search games"
+            className="sm:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-colors border border-slate-200"
           >
             <Search className="w-4 h-4" />
-          </button>
+          </Link>
         </div>
       </div>
     </header>

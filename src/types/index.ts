@@ -39,6 +39,8 @@ export interface User {
   createdAt: string;
   deletionRequestedAt?: string;
   scheduledDeletionAt?: string;
+  deletedAt?: string;
+  tokenVersion?: number;
 }
 
 export interface CreatorAgreement {
@@ -151,10 +153,21 @@ export interface QaSubmission {
     cspViolationsCount: number;
   };
   manualNotes?: string;
+  changeRequested?: string;
+  changeReason?: string;
+  isPublishPaused?: boolean;
   rejectionReason?: string;
   reviewedBy?: string;
   reviewedAt?: string;
   submittedAt: string;
+  supersededBySubmissionId?: string;
+  resolvedAt?: string;
+  developerChangeCompletedAt?: string;
+  developerChangeCompletedBy?: string;
+  developerChangeNotes?: string;
+  playTestToken?: string;
+  testedUserIds?: string[];
+  testPlaysCount?: number;
 }
 
 export interface PlayerSession {
@@ -274,6 +287,7 @@ export interface FinancialLedgerRecord {
   gameId: string;
   gameTitle: string;
   period: string;
+  recordType?: 'EARNING' | 'WITHDRAWAL';
   grossRevenue: number;
   deductions: number;
   netRevenue: number;
@@ -281,7 +295,9 @@ export interface FinancialLedgerRecord {
   currency?: string;
   status: FinancialLedgerStatus;
   payoutMethod?: string;
+  payoutDestination?: string;
   payoutReference?: string;
+  note?: string;
   rejectionReason?: string;
   finalizedAt?: string;
   paidAt?: string;
@@ -290,6 +306,7 @@ export interface FinancialLedgerRecord {
 
 export interface PayoutSummary {
   availableBalance: number;
+  pendingWithdrawalBalance?: number;
   estimatedBalance: number;
   lifetimeEarnings: number;
   lifetimePaid: number;
@@ -300,16 +317,20 @@ export interface PayoutSummary {
   studioVerified?: boolean;
   payoutMethod?: {
     method: 'BANK_WIRE' | 'UPI' | 'BANK_AND_UPI' | 'PAYPAL' | 'STRIPE';
+    defaultChannel?: 'BANK_WIRE' | 'UPI';
     details: Record<string, string>;
     bankAccount?: {
       accountNumber: string;
       ifscCode: string;
       beneficiaryName: string;
       bankName: string;
+      accountType?: 'SAVINGS' | 'CURRENT';
+      verified?: boolean;
     };
     upi?: {
       upiId: string;
       beneficiaryName?: string;
+      verified?: boolean;
     };
     isConfigured: boolean;
   };

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   User,
   Heart,
@@ -16,9 +17,7 @@ import {
   Gamepad2,
   Coins,
   Upload,
-  Camera,
   Trash2,
-  Image as ImageIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -29,6 +28,7 @@ interface ProfileData {
   username: string;
   displayName: string;
   avatarUrl?: string;
+  bio?: string;
   favoriteGenre?: string;
   createdAt?: string;
 }
@@ -51,7 +51,8 @@ const GENRES = [
 ];
 
 export default function PlayerMyProfilePage() {
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const { user, isAuthenticated, loading: authLoading, refreshUser } = useAuth();
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [stats, setStats] = useState<ProfileStats>({ favoritesCount: 0, gamesPlayedCount: 0 });
   const [loading, setLoading] = useState(true);
@@ -60,6 +61,7 @@ export default function PlayerMyProfilePage() {
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [favoriteGenre, setFavoriteGenre] = useState('');
+  const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -81,14 +83,18 @@ export default function PlayerMyProfilePage() {
           setDisplayName(data.profile.displayName || user?.name || '');
           setUsername(data.profile.username || '');
           setFavoriteGenre(data.profile.favoriteGenre || 'Arcade');
+          setBio(data.profile.bio || '');
           setAvatarUrl(data.profile.avatarUrl || '');
         }
         if (data.stats) {
           setStats(data.stats);
         }
+      } else {
+        setSaveError('Unable to load your profile right now.');
       }
     } catch (err) {
       console.error('Failed to load profile:', err);
+      setSaveError('Network error while loading your profile.');
     } finally {
       setLoading(false);
     }
@@ -152,6 +158,10 @@ export default function PlayerMyProfilePage() {
       };
       img.src = event.target?.result as string;
     };
+    reader.onerror = () => {
+      setSaveError('Failed to read image file. Please try another photo.');
+      setImageProcessing(false);
+    };
     reader.readAsDataURL(file);
   };
 
@@ -176,6 +186,7 @@ export default function PlayerMyProfilePage() {
           displayName,
           username,
           favoriteGenre,
+          bio,
           avatarUrl,
         }),
       });
@@ -186,6 +197,7 @@ export default function PlayerMyProfilePage() {
       }
 
       setProfile(data.profile);
+      await refreshUser();
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: any) {
@@ -216,7 +228,7 @@ export default function PlayerMyProfilePage() {
           description="Create your unique gamer tag, track your gameplay stats, save favorite games, and configure your payouts."
           actionLabel="Sign In as Gamer"
           onAction={() => {
-            window.location.href = '/auth/login';
+            router.push('/auth/login');
           }}
         />
         <div className="text-center mt-4">
@@ -291,6 +303,13 @@ export default function PlayerMyProfilePage() {
                   View Public Profile
                 </Link>
               )}
+              <Link
+                href="/privacy"
+                className="flex items-center gap-1 text-emerald-700 hover:text-emerald-900 underline underline-offset-2 font-medium"
+              >
+                <Shield className="w-3 h-3" />
+                Privacy & Data Controls
+              </Link>
             </div>
           </div>
         </div>
@@ -482,6 +501,26 @@ export default function PlayerMyProfilePage() {
                 Letters, numbers, underscores only. Used for your public profile URL.
               </p>
             </div>
+          </div>
+
+          {/* Bio */}
+          <div>
+            <label
+              htmlFor="playerBio"
+              className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2"
+            >
+              Player Bio (Optional)
+            </label>
+            <textarea
+              id="playerBio"
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              rows={3}
+              maxLength={250}
+              placeholder="Tell fellow players about your favorite genres or high scores..."
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white transition-all resize-none"
+            />
+            <p className="text-[11px] text-slate-400 mt-1 text-right">{bio.length} / 250</p>
           </div>
 
           {/* Favorite Genre */}

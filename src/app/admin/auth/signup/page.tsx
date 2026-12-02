@@ -110,7 +110,7 @@ export default function AdminSignupPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="staff@gameverse.com"
+            placeholder="staff@example.com"
             leftIcon={<Mail className="w-4 h-4" />}
           />
 
@@ -120,7 +120,7 @@ export default function AdminSignupPage() {
             required
             value={adminSecurityKey}
             onChange={(e) => setAdminSecurityKey(e.target.value)}
-            placeholder="Enter Master Security Key (e.g. gv-admin-ops-2026)"
+            placeholder="Enter Master Security Key"
             leftIcon={<KeyRound className="w-4 h-4" />}
             helperText="Authorized staff key provided by platform operations."
           />

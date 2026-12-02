@@ -117,7 +117,9 @@ export class DatabaseIndexEngine {
     // 1. Index Games
     for (const game of state.games) {
       this.gamesById.set(game.id, game);
-      this.gamesBySlug.set(game.slug.toLowerCase(), game);
+      if (typeof game.slug === 'string') {
+        this.gamesBySlug.set(game.slug.trim().toLowerCase(), game);
+      }
 
       const catList = this.gamesByCategory.get(game.categoryId) || [];
       catList.push(game);
@@ -127,8 +129,10 @@ export class DatabaseIndexEngine {
     // 2. Index Users
     for (const user of state.users) {
       this.usersById.set(user.id, user);
-      this.usersByEmail.set(user.email.toLowerCase(), user);
-      this.usersByEmailAndRole.set(`${user.email.toLowerCase()}:${user.role}`, user);
+      const cleanEmail = (user.email || '').trim().toLowerCase();
+      if (!cleanEmail) continue;
+      this.usersByEmail.set(cleanEmail, user);
+      this.usersByEmailAndRole.set(`${cleanEmail}:${user.role}`, user);
     }
 
     // 3. Index Referral Links
@@ -146,7 +150,8 @@ export class DatabaseIndexEngine {
   }
 
   public getGameBySlug(slug: string): Game | undefined {
-    return this.gamesBySlug.get(slug.toLowerCase());
+    if (typeof slug !== 'string') return undefined;
+    return this.gamesBySlug.get(slug.trim().toLowerCase());
   }
 
   public getGamesByCategory(categoryId: string): Game[] {
@@ -154,7 +159,8 @@ export class DatabaseIndexEngine {
   }
 
   public getUserByEmail(email: string, role?: string): DbUser | undefined {
-    const cleanEmail = email.toLowerCase();
+    if (typeof email !== 'string') return undefined;
+    const cleanEmail = email.trim().toLowerCase();
     if (role) {
       return this.usersByEmailAndRole.get(`${cleanEmail}:${role.toUpperCase()}`);
     }

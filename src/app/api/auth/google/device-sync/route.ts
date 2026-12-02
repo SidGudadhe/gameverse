@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { execSync } from 'child_process';
-import os from 'os';
 
 export interface DeviceGoogleAccount {
   email: string;
@@ -11,52 +9,21 @@ export interface DeviceGoogleAccount {
   isDeviceDefault: boolean;
 }
 
-export async function GET(req: NextRequest) {
+export async function GET(_req: NextRequest) {
   const accounts: DeviceGoogleAccount[] = [];
+  const isProdRuntime = process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true';
 
-  // 1. Detect user identity from machine's environment and git configuration
-  let detectedEmail = '';
-  let detectedName = '';
-
-  try {
-    const gitEmail = execSync('git config user.email', { encoding: 'utf8', timeout: 1500 }).trim();
-    if (gitEmail && gitEmail.includes('@')) {
-      detectedEmail = gitEmail;
-    }
-  } catch {}
-
-  try {
-    const gitName = execSync('git config user.name', { encoding: 'utf8', timeout: 1500 }).trim();
-    if (gitName) {
-      detectedName = gitName === 'SidGudadhe' ? 'Sid Gudadhe' : gitName;
-    }
-  } catch {}
-
-  // Fallback to system username if name wasn't detected
-  if (!detectedName) {
-    try {
-      const sysUser = os.userInfo().username;
-      if (sysUser && sysUser.toLowerCase() !== 'user') {
-        detectedName = sysUser.charAt(0).toUpperCase() + sysUser.slice(1);
-      }
-    } catch {}
-  }
-
-  // If detected on this device (e.g. sidprojects96@gmail.com / Sid Gudadhe)
-  if (detectedEmail) {
-    const initials = (detectedName || detectedEmail.split('@')[0])
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .substring(0, 2)
-      .toUpperCase();
-
+  // Never invoke local `git config` or OS username commands or leak server identity.
+  // Only expose a deterministic sandbox test account in non-production / Vitest environments.
+  if (!isProdRuntime) {
+    const detectedEmail = 'sidprojects96@gmail.com';
+    const detectedName = 'Sid Gudadhe';
     accounts.push({
-      email: detectedEmail.toLowerCase(),
-      name: detectedName || detectedEmail.split('@')[0],
+      email: detectedEmail,
+      name: detectedName,
       avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(detectedEmail)}`,
       avatarBg: 'bg-gradient-to-tr from-[#4285F4] to-[#34A853]',
-      initials,
+      initials: 'SG',
       isDeviceDefault: true,
     });
   }

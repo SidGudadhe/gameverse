@@ -32,9 +32,9 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Verify game exists
+    // Verify game exists and is published
     const game = gvDb.findGameById(gameId);
-    if (!game) {
+    if (!game || game.status !== 'PUBLISHED') {
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }
 
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     const userAgent = req.headers.get('user-agent');
     const { isBot } = detectBot(userAgent);
 
-    const safeActiveSeconds = isNaN(activeSeconds) ? 0 : activeSeconds;
+    const safeActiveSeconds = Number.isFinite(activeSeconds) && activeSeconds >= 0 ? activeSeconds : 0;
 
     const eligibility = checkAdEligibility({
       gameId,

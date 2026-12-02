@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { History, Clock, Play, Gamepad2, Star, Calendar } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { History, Clock, Play, Gamepad2, Star } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { HistorySkeleton } from '@/components/ui/Skeleton';
@@ -15,24 +16,32 @@ interface HistoryItem {
   lastPlayedAt: string;
   playCount: number;
   totalPlaySeconds: number;
+  totalPlayMinutes?: number;
+  winCount?: number;
   game?: Game;
 }
 
 export default function PlayerHistoryPage() {
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchHistory = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const res = await fetch('/api/player/history');
       if (res.ok) {
         const data = await res.json();
         setHistoryItems(data.history || []);
+      } else {
+        setLoadError('Unable to load your play history right now.');
       }
     } catch (err) {
       console.error('Failed to load history:', err);
+      setLoadError('Network error while loading play history.');
     } finally {
       setLoading(false);
     }
@@ -46,17 +55,22 @@ export default function PlayerHistoryPage() {
     }
   }, [isAuthenticated, authLoading]);
 
-  const formatPlaytime = (seconds: number) => {
-    if (!seconds || seconds < 60) return '< 1 min';
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes} mins`;
-    const hours = (minutes / 60).toFixed(1);
+  const formatPlaytime = (seconds: number, minutesOverride?: number) => {
+    const mins =
+      typeof minutesOverride === 'number' && Number.isFinite(minutesOverride) && minutesOverride > 0
+        ? Math.floor(minutesOverride)
+        : Math.floor((seconds || 0) / 60);
+    if (mins < 1) return '< 1 min';
+    if (mins < 60) return `${mins} ${mins === 1 ? 'min' : 'mins'}`;
+    const hours = (mins / 60).toFixed(1);
     return `${hours} hrs`;
   };
 
   const formatTimeAgo = (dateStr: string) => {
     if (!dateStr) return 'Recently';
-    const diffMs = Date.now() - new Date(dateStr).getTime();
+    const parsedMs = new Date(dateStr).getTime();
+    if (Number.isNaN(parsedMs)) return 'Recently';
+    const diffMs = Math.max(0, Date.now() - parsedMs);
     const diffMins = Math.floor(diffMs / 60000);
     if (diffMins < 1) return 'Just now';
     if (diffMins < 60) return `${diffMins}m ago`;
@@ -125,14 +139,25 @@ export default function PlayerHistoryPage() {
         </div>
       ) : loading ? (
         <HistorySkeleton />
+      ) : loadError ? (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-3">
+          <p className="text-xs sm:text-sm text-rose-700 font-semibold">{loadError}</p>
+          <button
+            type="button"
+            onClick={fetchHistory}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : historyItems.length === 0 ? (
         <EmptyState
           icon={Gamepad2}
           title="No played games yet"
-          description="You haven't played any games in this session yet. Pick any game from the catalog to jump into the action!"
+          description="You haven't played any games yet. Pick any game from the catalog to jump into the action!"
           actionLabel="Explore Games"
           onAction={() => {
-            window.location.href = '/';
+            router.push('/');
           }}
         />
       ) : (
@@ -140,6 +165,7 @@ export default function PlayerHistoryPage() {
           {historyItems.map((item) => {
             const game = item.game;
             if (!game) return null;
+            const playCount = item.playCount || 1;
 
             return (
               <div
@@ -150,8 +176,15 @@ export default function PlayerHistoryPage() {
                   {/* Thumbnail Banner */}
                   <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
                     <img
-                      src={game.thumbnailUrl}
+                      src={game.thumbnailUrl || '/images/placeholders/thumb.png'}
                       alt={game.title}
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.dataset.fallbackApplied) {
+                          img.dataset.fallbackApplied = '1';
+                          img.src = '/images/placeholders/thumb.png';
+                        }
+                      }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute top-2.5 left-2.5">
@@ -173,9 +206,9 @@ export default function PlayerHistoryPage() {
                     <div className="flex items-center justify-between text-xs text-slate-500">
                       <span className="flex items-center gap-1 text-amber-500 font-semibold">
                         <Star className="w-3.5 h-3.5 fill-amber-400" />
-                        <span>{game.rating.toFixed(1)}</span>
+                        <span>{(game.rating ?? 0).toFixed(1)}</span>
                       </span>
-                      <span>{formatPlaytime(item.totalPlaySeconds)} played</span>
+                      <span>{formatPlaytime(item.totalPlaySeconds, item.totalPlayMinutes)} played</span>
                     </div>
 
                     <h3 className="font-heading font-bold text-base text-slate-900 line-clamp-1 group-hover:text-indigo-600 transition-colors">
@@ -190,7 +223,10 @@ export default function PlayerHistoryPage() {
                 {/* Bottom Action */}
                 <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs">
                   <span className="text-slate-500 text-[11px]">
-                    Played {item.playCount || 1} {item.playCount === 1 ? 'time' : 'times'}
+                    Played {playCount} {playCount === 1 ? 'time' : 'times'}
+                    {typeof item.winCount === 'number' && item.winCount > 0
+                      ? ` · ${item.winCount} ${item.winCount === 1 ? 'win' : 'wins'}`
+                      : ''}
                   </span>
 
                   <Link

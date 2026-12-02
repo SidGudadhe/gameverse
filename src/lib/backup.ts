@@ -4,7 +4,10 @@ import crypto from 'crypto';
 import { gvDb } from './database';
 import { globalIndexEngine } from './performance';
 import { recordAuditLog, verifyAuditTrailIntegrity } from './audit';
+import { isSafePathSegment } from './security';
+import { sanitizePlainText } from './community';
 import { DatabaseState } from './database';
+import { getRuntimeDataDir } from './runtime-paths';
 
 export interface PlatformSnapshotMetadata {
   snapshotId: string;
@@ -34,7 +37,7 @@ export interface DisasterRecoveryDrillResult {
   };
 }
 
-const BACKUP_DIR = path.resolve(process.cwd(), '.data', 'backups');
+const BACKUP_DIR = path.resolve(getRuntimeDataDir(), 'backups');
 
 function ensureBackupDir() {
   if (!fs.existsSync(BACKUP_DIR)) {
@@ -67,6 +70,7 @@ export async function createPlatformSnapshot(label?: string): Promise<PlatformSn
 
   const timestamp = new Date().toISOString();
   const snapshotId = `SNAP-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const cleanLabel = sanitizePlainText(label, 80) || 'manual_snapshot';
   const filePath = path.join(BACKUP_DIR, `snapshot_${snapshotId}.json`);
   const metaPath = path.join(BACKUP_DIR, `snapshot_${snapshotId}.meta.json`);
 
@@ -75,7 +79,7 @@ export async function createPlatformSnapshot(label?: string): Promise<PlatformSn
   // Clone current database state
   const snapshotPayload = {
     snapshotId,
-    label: label || 'manual_snapshot',
+    label: cleanLabel,
     timestamp,
     recordCount,
     collections,
@@ -90,7 +94,7 @@ export async function createPlatformSnapshot(label?: string): Promise<PlatformSn
 
   const metadata: PlatformSnapshotMetadata = {
     snapshotId,
-    label: label || 'manual_snapshot',
+    label: cleanLabel,
     filePath,
     sha256,
     recordCount,
@@ -156,8 +160,18 @@ export async function verifySnapshotIntegrity(snapshotId: string): Promise<{
 }> {
   ensureBackupDir();
 
-  const filePath = path.join(BACKUP_DIR, `snapshot_${snapshotId}.json`);
-  const metaPath = path.join(BACKUP_DIR, `snapshot_${snapshotId}.meta.json`);
+  if (!isSafePathSegment(snapshotId, /^[a-zA-Z0-9_-]+$/)) {
+    throw new Error('Invalid snapshotId format.');
+  }
+
+  const filePath = path.resolve(BACKUP_DIR, `snapshot_${snapshotId}.json`);
+  const metaPath = path.resolve(BACKUP_DIR, `snapshot_${snapshotId}.meta.json`);
+  if (
+    !filePath.startsWith(`${BACKUP_DIR}${path.sep}`) ||
+    !metaPath.startsWith(`${BACKUP_DIR}${path.sep}`)
+  ) {
+    throw new Error('Snapshot path traversal rejected.');
+  }
 
   if (!fs.existsSync(filePath) || !fs.existsSync(metaPath)) {
     throw new Error(`Snapshot ${snapshotId} not found.`);

@@ -77,15 +77,23 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    if (!email || !password) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !email.trim() ||
+      !password
+    ) {
       return NextResponse.json(
         { success: false, error: 'Email and password are required.' },
         { status: 400 }
       );
     }
 
-    const cleanEmail = normalizedEmail || (typeof email === 'string' ? email.trim().toLowerCase() : '');
-    const user = gvDb.findUserByEmail(cleanEmail, portal);
+    const cleanEmail = normalizedEmail || email.trim().toLowerCase();
+    let user = gvDb.findUserByEmail(cleanEmail, portal);
+    if (!user && portal === 'ADMIN') {
+      user = gvDb.findUserByEmailAndRole(cleanEmail, 'FINANCE');
+    }
 
     if (!user) {
       return NextResponse.json(
@@ -107,8 +115,15 @@ export async function POST(req: NextRequest) {
     // return generic 401 "Invalid email or password." so unknown parties cannot deduce
     // whether an account exists or which role it belongs to.
     const isPlayerAllowed = portal === 'PLAYER' && user.role === 'PLAYER';
-    const isDeveloperAllowed = portal === 'DEVELOPER' && (user.role === 'DEVELOPER' || user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
-    const isAdminAllowed = portal === 'ADMIN' && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN' || user.role === 'MODERATOR');
+    const isDeveloperAllowed =
+      portal === 'DEVELOPER' &&
+      (user.role === 'DEVELOPER' || user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
+    const isAdminAllowed =
+      portal === 'ADMIN' &&
+      (user.role === 'ADMIN' ||
+        user.role === 'SUPER_ADMIN' ||
+        user.role === 'MODERATOR' ||
+        user.role === 'FINANCE');
 
     if (portal && !(isPlayerAllowed || isDeveloperAllowed || isAdminAllowed)) {
       // Record security audit trail internally for forensic tracking
@@ -118,7 +133,7 @@ export async function POST(req: NextRequest) {
         action: 'CROSS_PORTAL_LOGIN_BLOCKED',
         targetType: 'USER',
         targetId: user.id,
-        details: { attemptedPortal: portal, userRole: user.role, email },
+        details: { attemptedPortal: portal, userRole: user.role, email: cleanEmail },
         ipAddress: ip,
       });
 
@@ -135,13 +150,22 @@ export async function POST(req: NextRequest) {
       resetRateLimit(`login_portal_${portal.toLowerCase()}_email_${cleanEmail}`);
     }
 
-    // Check if user requires 2FA (e.g. Admin role with twoFactorEnabled)
-    if (user.twoFactorEnabled && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN')) {
+    const isAdminRole =
+      user.role === 'ADMIN' ||
+      user.role === 'SUPER_ADMIN' ||
+      user.role === 'MODERATOR' ||
+      user.role === 'FINANCE';
+
+    // Check if user requires 2FA (e.g. Admin staff with twoFactorEnabled)
+    if (user.twoFactorEnabled && isAdminRole && portal === 'ADMIN') {
       const tempToken = generateToken({
         userId: user.id,
         email: user.email,
         role: user.role,
         name: user.name,
+        portal: 'ADMIN',
+        pending2fa: true,
+        tokenVersion: user.tokenVersion ?? 0,
       });
 
       return NextResponse.json({
@@ -152,12 +176,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Issue Full Session
+    // Issue Full Portal-Bound Session
     const token = generateToken({
       userId: user.id,
       email: user.email,
       role: user.role,
       name: user.name,
+      portal,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     gvDb.logAudit({
@@ -166,7 +192,7 @@ export async function POST(req: NextRequest) {
       action: 'USER_LOGIN',
       targetType: 'USER',
       targetId: user.id,
-      details: { role: user.role },
+      details: { role: user.role, portal },
       ipAddress: ip,
     });
 
@@ -184,14 +210,6 @@ export async function POST(req: NextRequest) {
 
     const sessionMaxAge = rememberMe ? 30 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
 
-    response.cookies.set('gameverse_session', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: sessionMaxAge,
-    });
-
     if (portal === 'DEVELOPER' || user.role === 'DEVELOPER') {
       response.cookies.set('gameverse_developer_session', token, {
         httpOnly: true,
@@ -200,8 +218,16 @@ export async function POST(req: NextRequest) {
         path: '/',
         maxAge: sessionMaxAge,
       });
-    } else if (portal === 'ADMIN' || user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
+    } else if (portal === 'ADMIN' || isAdminRole) {
       response.cookies.set('gameverse_admin_session', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: sessionMaxAge,
+      });
+    } else {
+      response.cookies.set('gameverse_session', token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
@@ -211,9 +237,9 @@ export async function POST(req: NextRequest) {
     }
 
     return response;
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Login failed: ${err.message}` },
+      { success: false, error: 'Login failed due to an unexpected error.' },
       { status: 500 }
     );
   }

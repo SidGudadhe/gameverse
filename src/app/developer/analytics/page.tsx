@@ -21,10 +21,12 @@ export default function StudioAnalyticsPage() {
   const [selectedGameId, setSelectedGameId] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadAnalytics() {
       setLoading(true);
+      setError(null);
       try {
         const query = new URLSearchParams();
         query.set('timeframe', timeframe);
@@ -34,12 +36,14 @@ export default function StudioAnalyticsPage() {
 
         // Fetch developer analytics
         const res = await fetch(`/api/developer/analytics?${query.toString()}`);
+        const json = await res.json().catch(() => null);
         if (res.ok) {
-          const json = await res.json();
           setData(json);
+        } else {
+          setError(json?.error || 'Failed to load studio analytics.');
         }
-      } catch (err) {
-        console.error('Failed to load studio analytics:', err);
+      } catch {
+        setError('Network error while loading studio analytics.');
       } finally {
         setLoading(false);
       }
@@ -63,16 +67,16 @@ export default function StudioAnalyticsPage() {
     desktop: 0,
     mobile: 0,
     tablet: 0,
-    desktopPct: 70,
-    mobilePct: 25,
-    tabletPct: 5,
+    desktopPct: 0,
+    mobilePct: 0,
+    tabletPct: 0,
   };
 
 
   const retention = data?.retention || {
-    day1Pct: 24.5,
-    day7Pct: 14.2,
-    day30Pct: 8.7,
+    day1Pct: 0,
+    day7Pct: 0,
+    day30Pct: 0,
   };
 
   const timeline = data?.timeline || [];
@@ -189,7 +193,7 @@ export default function StudioAnalyticsPage() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
             <TrendingUp className="w-3 h-3" />
-            <span>+14.8% vs previous window</span>
+            <span>{summary.monetizableSessions.toLocaleString()} valid sessions</span>
           </div>
         </div>
 
@@ -217,7 +221,7 @@ export default function StudioAnalyticsPage() {
             {summary.uniquePlayers.toLocaleString()}
           </div>
           <div className="text-[11px] text-slate-500 font-medium">
-            GDPR Salted Anonymized
+            Verified Unique Players
           </div>
         </div>
 
@@ -237,6 +241,11 @@ export default function StudioAnalyticsPage() {
       </div>
 
       {/* Main Charts Row */}
+      {error && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {error}
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Daily Activity Timeline (2 cols) */}
         <div className="lg:col-span-2 bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-6">
@@ -426,6 +435,9 @@ export default function StudioAnalyticsPage() {
                         <img
                           src={g.thumbnailUrl}
                           alt={g.title}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                          }}
                           className="w-9 h-9 rounded-xl object-cover border border-slate-200"
                         />
                       )}

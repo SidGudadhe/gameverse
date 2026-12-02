@@ -22,6 +22,10 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
     return () => clearInterval(timer);
   }, [games.length]);
 
+  useEffect(() => {
+    setCurrentIndex((prev) => (games.length === 0 ? 0 : prev % games.length));
+  }, [games.length]);
+
   if (!games || games.length === 0) return null;
 
   const current = games[currentIndex] || games[0];
@@ -32,8 +36,15 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
       {/* Compact Banner Backdrop (Reduced height for immediate below-the-fold game discovery) */}
       <div className="relative h-[180px] sm:h-[200px] md:h-[220px] w-full overflow-hidden">
         <img
-          src={current.bannerUrl || current.thumbnailUrl}
+          src={current.bannerUrl || current.thumbnailUrl || '/images/placeholders/banner.png'}
           alt={current.title}
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (!img.dataset.fallbackApplied) {
+              img.dataset.fallbackApplied = '1';
+              img.src = '/images/placeholders/banner.png';
+            }
+          }}
           className="w-full h-full object-cover transition-transform duration-700 ease-out"
         />
         {/* Gradients for high contrast text readability */}
@@ -60,7 +71,7 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
             </span>
             <span className="inline-flex items-center gap-0.5 bg-black/60 backdrop-blur-md text-amber-400 font-bold text-[10px] sm:text-xs px-2 py-0.5 rounded-full border border-white/10">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-              <span>{current.rating.toFixed(1)}</span>
+              <span>{(current.rating ?? 0).toFixed(1)}</span>
             </span>
           </div>
 
@@ -90,7 +101,7 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
               </span>
               <span>•</span>
               <span className="text-slate-300 font-medium">
-                {(current.totalPlays / 1000).toFixed(1)}k players joined
+                {((current.totalPlays ?? 0) / 1000).toFixed(1)}k players joined
               </span>
             </div>
           </div>
@@ -116,8 +127,15 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
                   }`}
                 >
                   <img
-                    src={g.thumbnailUrl}
+                    src={g.thumbnailUrl || '/images/placeholders/thumb.png'}
                     alt={g.title}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallbackApplied) {
+                        img.dataset.fallbackApplied = '1';
+                        img.src = '/images/placeholders/thumb.png';
+                      }
+                    }}
                     className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200/40"
                   />
                   <div className="min-w-0 flex-1">
@@ -133,7 +151,7 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
                         isSelected ? 'text-indigo-600 font-semibold' : 'text-slate-300'
                       }`}
                     >
-                      {g.categoryName} &bull; ★ {g.rating.toFixed(1)}
+                      {g.categoryName} &bull; ★ {(g.rating ?? 0).toFixed(1)}
                     </div>
                   </div>
                 </button>
@@ -147,6 +165,7 @@ export default function HeroCarousel({ featuredGames }: HeroCarouselProps) {
           <div className="flex lg:hidden items-center gap-1.5 absolute right-4 bottom-3 z-10">
             {games.map((_, idx) => (
               <button
+                type="button"
                 key={`dot-${idx}`}
                 onClick={() => setCurrentIndex(idx)}
                 className={`h-1.5 rounded-full transition-all cursor-pointer ${

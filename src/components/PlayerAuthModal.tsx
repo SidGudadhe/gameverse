@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import {
-  Gamepad2,
   Mail,
   Lock,
   Eye,
@@ -24,6 +23,7 @@ export default function PlayerAuthModal() {
   const router = useRouter();
   const pathname = usePathname();
   const isDevPortal = pathname?.startsWith('/developer');
+  const activePortal = isDevPortal ? 'DEVELOPER' : 'PLAYER';
   const {
     authModalOpen,
     authModalMode,
@@ -48,14 +48,15 @@ export default function PlayerAuthModal() {
 
   const modalRef = useRef<HTMLDivElement>(null);
 
-  // Synchronize internal mode with context
+  // Synchronize internal mode and reset stale transient state on open/mode switch
   useEffect(() => {
     setMode(authModalMode);
+    setLoading(false);
     setError('');
     setSuccessMsg('');
     setPassword('');
     setConfirmPassword('');
-  }, [authModalMode]);
+  }, [authModalMode, authModalOpen]);
 
   // Lock body scroll when modal is open
   useEffect(() => {
@@ -103,25 +104,6 @@ export default function PlayerAuthModal() {
     }
   }, [password]);
 
-  // Listen for Google OAuth popup messages
-  useEffect(() => {
-    const handlePopupMessage = (event: MessageEvent) => {
-      if (typeof window === 'undefined') return;
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type === 'GOOGLE_AUTH_SUCCESS' && event.data.user) {
-        setSession(event.data.user);
-        setSuccessMsg(`Welcome, ${event.data.user.name}! Signed in with Google.`);
-        setTimeout(() => {
-          closeAuthModal();
-          router.refresh();
-        }, 350);
-      }
-    };
-
-    window.addEventListener('message', handlePopupMessage);
-    return () => window.removeEventListener('message', handlePopupMessage);
-  }, [setSession, closeAuthModal, router]);
-
   if (!authModalOpen) return null;
 
   // Real Email/Password Login
@@ -143,7 +125,7 @@ export default function PlayerAuthModal() {
         body: JSON.stringify({
           email: email.trim(),
           password,
-          portal: 'PLAYER',
+          portal: activePortal,
           rememberMe,
         }),
       });
@@ -164,6 +146,7 @@ export default function PlayerAuthModal() {
         setSession(data.user);
       }
 
+      setLoading(false);
       setSuccessMsg('Welcome back! Signed in.');
       setTimeout(() => {
         closeAuthModal();
@@ -207,13 +190,13 @@ export default function PlayerAuthModal() {
       const res = await fetch('/api/auth/signup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          password,
-          portal: 'PLAYER',
-          role: 'PLAYER',
-        }),
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim(),
+            password,
+            portal: activePortal,
+            role: activePortal,
+          }),
       });
 
       const data = await res.json();
@@ -228,7 +211,8 @@ export default function PlayerAuthModal() {
         setSession(data.user);
       }
 
-      setSuccessMsg('Gamer account created! Enjoy playing.');
+      setLoading(false);
+      setSuccessMsg(isDevPortal ? 'Studio account created! Welcome.' : 'Gamer account created! Enjoy playing.');
       setTimeout(() => {
         closeAuthModal();
         router.refresh();
@@ -275,7 +259,7 @@ export default function PlayerAuthModal() {
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
               {mode === 'LOGIN'
-                ? 'Access your developer command center, game analytics, and revenue ledger.'
+                ? 'Access your developer command center, build submissions, and game telemetry.'
                 : 'Register your game studio and publish HTML5/WebGL titles.'}
             </p>
           </div>
@@ -321,6 +305,7 @@ export default function PlayerAuthModal() {
         <div className="space-y-3">
           <GoogleSignIn
             mode={mode}
+            portal={activePortal}
             enableOneTap={false}
             onSuccess={(user) => {
               setSuccessMsg(`Welcome, ${user.name}!`);
@@ -369,7 +354,7 @@ export default function PlayerAuthModal() {
                   Password
                 </label>
                 <Link
-                  href="/auth/forgot-password"
+                  href={isDevPortal ? '/developer/auth/forgot-password' : '/auth/forgot-password'}
                   onClick={closeAuthModal}
                   className="text-[11px] text-indigo-600 hover:text-indigo-700 font-semibold"
                 >

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/security/middleware';
+import { sanitizePlainText } from '@/lib/community';
 import { gvDb } from '@/lib/database';
 
 export async function POST(
@@ -16,27 +17,35 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Game not found.' }, { status: 404 });
     }
 
-    if (game.developerId !== user.userId && user.role !== 'ADMIN') {
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    if (game.developerId !== user.userId && !isAdmin) {
       return NextResponse.json({ success: false, error: 'Access denied: not your game.' }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { targetVersionId, reason } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { targetVersionId, reason } = body as Record<string, any>;
 
-    if (!targetVersionId) {
+    if (!targetVersionId || typeof targetVersionId !== 'string') {
       return NextResponse.json({ success: false, error: 'Missing targetVersionId for rollback.' }, { status: 400 });
     }
 
-    if (!reason || typeof reason !== 'string' || reason.trim().length < 5) {
+    const cleanReason = sanitizePlainText(reason, 500);
+    if (cleanReason.length < 5) {
       return NextResponse.json(
         { success: false, error: 'A specific operational rollback reason (minimum 5 chars) is mandatory for audit compliance.' },
         { status: 400 }
       );
     }
 
-    if (game.status === 'SUSPENDED' && user.role !== 'ADMIN') {
+    if (
+      ['SUSPENDED', 'QUARANTINED', 'REJECTED', 'UNPUBLISHED', 'CHANGES_REQUESTED'].includes(game.status) &&
+      !isAdmin
+    ) {
       return NextResponse.json(
-        { success: false, error: 'Suspended games cannot be rolled back or republished without Admin review.' },
+        { success: false, error: `Games in ${game.status} status cannot be rolled back or republished without Admin review.` },
         { status: 403 }
       );
     }
@@ -87,7 +96,7 @@ export async function POST(
       triggeredBy: user.userId,
       triggeredByName: user.name,
       triggeredByRole: user.role,
-      reason: reason.trim(),
+      reason: cleanReason,
     });
 
     // Audit log
@@ -102,7 +111,7 @@ export async function POST(
         fromVersionId,
         toVersionId: targetVersion.id,
         toVersionNumber: targetVersion.versionNumber,
-        reason: reason.trim(),
+        reason: cleanReason,
         rollbackRecordId: rollbackRecord.id,
       },
       ipAddress: '127.0.0.1',
@@ -115,9 +124,9 @@ export async function POST(
       targetVersion,
       rollbackRecord,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Rollback operation failed: ${err.message}` },
+      { success: false, error: 'Rollback operation failed.' },
       { status: 500 }
     );
   }

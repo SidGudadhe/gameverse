@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Heart, Search, Gamepad2, Sparkles, Trash2, Play } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Heart, Search, Trash2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import GameCard from '@/components/GameCard';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -10,22 +11,28 @@ import { FavoritesSkeleton } from '@/components/ui/Skeleton';
 import { Game } from '@/types';
 
 export default function PlayerFavoritesPage() {
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [favoriteGames, setFavoriteGames] = useState<Game[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
 
   const fetchFavorites = async () => {
     try {
       setLoading(true);
+      setErrorMsg(null);
       const res = await fetch('/api/player/favorites');
       if (res.ok) {
         const data = await res.json();
         setFavoriteGames(data.games || []);
+      } else {
+        setErrorMsg('Unable to load your favorites right now.');
       }
     } catch (err) {
       console.error('Failed to load favorites:', err);
+      setErrorMsg('Network error while loading favorites.');
     } finally {
       setLoading(false);
     }
@@ -42,18 +49,22 @@ export default function PlayerFavoritesPage() {
   const handleRemoveFavorite = async (e: React.MouseEvent, gameId: string) => {
     e.preventDefault();
     e.stopPropagation();
+    setErrorMsg(null);
 
-    // Optimistically update UI
+    const previousGames = favoriteGames;
     setFavoriteGames((prev) => prev.filter((g) => g.id !== gameId));
 
     try {
-      await fetch(`/api/player/favorites/${gameId}`, {
+      const res = await fetch(`/api/player/favorites/${gameId}`, {
         method: 'DELETE',
       });
+      if (!res.ok) {
+        throw new Error('Failed to remove favorite');
+      }
     } catch (err) {
       console.error('Failed to remove favorite:', err);
-      // Refetch on error
-      fetchFavorites();
+      setFavoriteGames(previousGames);
+      setErrorMsg('Could not remove game from favorites. Please try again.');
     }
   };
 
@@ -63,10 +74,11 @@ export default function PlayerFavoritesPage() {
   );
 
   const filteredGames = favoriteGames.filter((g) => {
+    const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
-      searchQuery.trim() === '' ||
-      g.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      g.categoryName.toLowerCase().includes(searchQuery.toLowerCase());
+      q === '' ||
+      (g.title || '').toLowerCase().includes(q) ||
+      (g.categoryName || '').toLowerCase().includes(q);
     const matchesCategory =
       selectedCategory === 'ALL' || g.categoryName === selectedCategory;
     return matchesSearch && matchesCategory;
@@ -130,6 +142,17 @@ export default function PlayerFavoritesPage() {
         </div>
       ) : loading ? (
         <FavoritesSkeleton />
+      ) : errorMsg && favoriteGames.length === 0 ? (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-3">
+          <p className="text-xs sm:text-sm text-rose-700 font-semibold">{errorMsg}</p>
+          <button
+            type="button"
+            onClick={fetchFavorites}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : favoriteGames.length === 0 ? (
         <EmptyState
           icon={Heart}
@@ -137,18 +160,24 @@ export default function PlayerFavoritesPage() {
           description="Explore our free games catalog and click the heart icon on any game to save it here for quick access!"
           actionLabel="Browse Games"
           onAction={() => {
-            window.location.href = '/';
+            router.push('/');
           }}
         />
       ) : (
         <div className="space-y-6">
+          {errorMsg && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-2.5 text-xs text-rose-700 font-medium">
+              {errorMsg}
+            </div>
+          )}
           {/* Search & Category Filter Toolbar */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
             {/* Category Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none text-xs">
               <button
+                type="button"
                 onClick={() => setSelectedCategory('ALL')}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-all ${
+                className={`px-3 py-1.5 rounded-xl font-semibold transition-all cursor-pointer ${
                   selectedCategory === 'ALL'
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -158,9 +187,10 @@ export default function PlayerFavoritesPage() {
               </button>
               {categories.map((cat) => (
                 <button
+                  type="button"
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 rounded-xl font-semibold transition-all ${
+                  className={`px-3 py-1.5 rounded-xl font-semibold transition-all cursor-pointer ${
                     selectedCategory === cat
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -185,21 +215,38 @@ export default function PlayerFavoritesPage() {
           </div>
 
           {/* Favorites Grid with Quick Remove Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-            {filteredGames.map((game) => (
-              <div key={game.id} className="relative group">
-                <GameCard game={game} />
-                <button
-                  onClick={(e) => handleRemoveFavorite(e, game.id)}
-                  title="Remove from favorites"
-                  className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg bg-white/90 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-200 flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 shadow-sm"
-                  aria-label="Remove favorite"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
+          {filteredGames.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 text-center space-y-3">
+              <p className="text-sm font-semibold text-slate-700">No favorites match your current filter</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('ALL');
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Reset Filter
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+              {filteredGames.map((game) => (
+                <div key={game.id} className="relative group">
+                  <GameCard game={game} />
+                  <button
+                    type="button"
+                    onClick={(e) => handleRemoveFavorite(e, game.id)}
+                    title="Remove from favorites"
+                    className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg bg-white/95 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-200 flex items-center justify-center transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 shadow-sm cursor-pointer"
+                    aria-label="Remove favorite"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

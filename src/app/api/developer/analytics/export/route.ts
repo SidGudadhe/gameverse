@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '../../../../../lib/security/middleware';
+import { sanitizeCsvCell } from '../../../../../lib/security';
 import { gvDb } from '../../../../../lib/database';
 
 export async function GET(req: NextRequest) {
@@ -47,12 +48,19 @@ export async function GET(req: NextRequest) {
     });
 
     if (format === 'json') {
-      return NextResponse.json({
-        exportDate: new Date().toISOString(),
-        developerId: user!.userId,
-        count: records.length,
-        data: records,
-      });
+      return NextResponse.json(
+        {
+          exportDate: new Date().toISOString(),
+          developerId: user!.userId,
+          count: records.length,
+          data: records,
+        },
+        {
+          headers: {
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          },
+        }
+      );
     }
 
     // CSV Format
@@ -73,9 +81,9 @@ export async function GET(req: NextRequest) {
       headers.join(','),
       ...records.map((r) =>
         [
-          `"${r.gameId}"`,
-          `"${r.gameTitle.replace(/"/g, '""')}"`,
-          r.status,
+          sanitizeCsvCell(r.gameId),
+          sanitizeCsvCell(r.gameTitle),
+          sanitizeCsvCell(r.status),
           r.totalStarts,
           r.validSessions,
           r.ivtFilteredSessions,
@@ -94,11 +102,12 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': 'attachment; filename="gameverse-analytics.csv"',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       },
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: `Export compilation failed: ${err.message}` },
+      { error: 'Export compilation failed.' },
       { status: 500 }
     );
   }

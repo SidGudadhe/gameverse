@@ -25,6 +25,7 @@ import { AuditLog } from '@/types';
 export default function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [integrityStatus, setIntegrityStatus] = useState<{
@@ -36,6 +37,7 @@ export default function AdminAuditLogsPage() {
 
   const fetchLogs = async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const params = new URLSearchParams();
       if (actionFilter !== 'ALL') params.set('action', actionFilter);
@@ -43,15 +45,17 @@ export default function AdminAuditLogsPage() {
       params.set('limit', '100');
 
       const res = await fetch(`/api/admin/audit-logs?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
         setLogs(data.logs || []);
         if (data.integrity) {
           setIntegrityStatus(data.integrity);
         }
+      } else {
+        setErrorMsg(data?.error || 'Failed to load security audit logs.');
       }
-    } catch (err) {
-      console.error('Failed to load audit logs:', err);
+    } catch {
+      setErrorMsg('Network error while loading security audit logs.');
     } finally {
       setLoading(false);
     }
@@ -100,7 +104,7 @@ export default function AdminAuditLogsPage() {
             <span>Cryptographic Security Audit Log</span>
           </h1>
           <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-            Tamper-evident, SHA-256 chained administrative activity trail conforming to ISO 27001, GDPR, and DPDP mandates.
+            Tamper-evident activity trail for Admin operations & security audits.
           </p>
         </div>
 
@@ -135,6 +139,13 @@ export default function AdminAuditLogsPage() {
           </Button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">

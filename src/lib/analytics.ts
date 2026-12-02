@@ -55,6 +55,20 @@ export function validateHeartbeat(
   currentActiveSeconds: number,
   maxAllowedDelta = 60
 ): { isValid: boolean; reason?: string } {
+  if (
+    typeof prevActiveSeconds !== 'number' ||
+    typeof currentActiveSeconds !== 'number' ||
+    !Number.isFinite(prevActiveSeconds) ||
+    !Number.isFinite(currentActiveSeconds) ||
+    prevActiveSeconds < 0 ||
+    currentActiveSeconds < 0
+  ) {
+    return {
+      isValid: false,
+      reason: 'Invalid non-finite or negative active playtime counter',
+    };
+  }
+
   if (currentActiveSeconds < prevActiveSeconds) {
     return {
       isValid: false,

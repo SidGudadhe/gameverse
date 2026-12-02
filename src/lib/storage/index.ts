@@ -16,6 +16,7 @@ import {
   GameManifestEntry,
 } from '@/types';
 import { startR2Emulator, R2EmulatorInstance } from './emulator';
+import { getRuntimeDataDir } from '../runtime-paths';
 
 // Standard MIME type mapping for game runtime assets
 export const GAME_MIME_TYPES: Record<string, string> = {
@@ -152,7 +153,7 @@ export class GameverseStorageService {
       ...customConfig,
     };
 
-    this.localRootDir = path.resolve(process.cwd(), '.data', 'cloud_storage_bucket', this.config.bucket);
+    this.localRootDir = path.resolve(getRuntimeDataDir(), 'cloud_storage_bucket', this.config.bucket);
 
     // Initialize S3 client for Cloudflare R2 or AWS S3 if credentials exist
     if (this.config.accessKeyId && this.config.secretAccessKey && this.config.provider !== 'local_isolated') {
@@ -167,9 +168,11 @@ export class GameverseStorageService {
       });
     } else {
       // Ensure isolated local directory exists for test/local driver
-      if (!fs.existsSync(this.localRootDir)) {
-        fs.mkdirSync(this.localRootDir, { recursive: true });
-      }
+      try {
+        if (!fs.existsSync(this.localRootDir)) {
+          fs.mkdirSync(this.localRootDir, { recursive: true });
+        }
+      } catch {}
     }
   }
 
@@ -328,7 +331,11 @@ export class GameverseStorageService {
     }
 
     // Local isolated storage
+    const rootResolved = path.resolve(this.localRootDir);
     const localPath = path.resolve(this.localRootDir, key);
+    if (!localPath.startsWith(`${rootResolved}${path.sep}`)) {
+      return null;
+    }
     if (!fs.existsSync(localPath) || fs.statSync(localPath).isDirectory()) {
       return null;
     }
@@ -371,7 +378,11 @@ export class GameverseStorageService {
       }
     }
 
+    const rootResolved = path.resolve(this.localRootDir);
     const localPath = path.resolve(this.localRootDir, key);
+    if (!localPath.startsWith(`${rootResolved}${path.sep}`)) {
+      return { exists: false };
+    }
     if (fs.existsSync(localPath) && !fs.statSync(localPath).isDirectory()) {
       const stat = fs.statSync(localPath);
       return {
@@ -396,7 +407,11 @@ export class GameverseStorageService {
       return true;
     }
 
+    const rootResolved = path.resolve(this.localRootDir);
     const localPath = path.resolve(this.localRootDir, key);
+    if (!localPath.startsWith(`${rootResolved}${path.sep}`)) {
+      return false;
+    }
     if (fs.existsSync(localPath)) {
       fs.unlinkSync(localPath);
       return true;

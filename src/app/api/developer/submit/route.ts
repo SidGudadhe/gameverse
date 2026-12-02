@@ -3,7 +3,8 @@ import path from 'path';
 import fs from 'fs';
 import { requireRole } from '@/lib/security/middleware';
 import { gvDb } from '@/lib/database';
-import { validateAndScanZip, extractArchiveSafely, computeSha256 } from '@/lib/security';
+import { validateAndScanZip, extractArchiveSafely, computeSha256, escapeHtml, isSafePathSegment, sanitizeSafeUrl } from '@/lib/security';
+import { sanitizePlainText } from '@/lib/community';
 import {
   gameverseStorage,
   syncExtractedBuildToCloudStorage,
@@ -14,6 +15,7 @@ import {
   UPLOAD_SECURITY_LIMITS,
 } from '@/lib/storage/scanner';
 import { AIDisclosure, Orientation } from '@/types';
+import { getRuntimeDataDir } from '@/lib/runtime-paths';
 
 export async function POST(req: NextRequest) {
   try {
@@ -37,7 +39,13 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Parse and Validate Payload
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid JSON request payload.' },
+        { status: 400 }
+      );
+    }
     const {
       title,
       slug: rawSlug,
@@ -66,7 +74,8 @@ export async function POST(req: NextRequest) {
       fileBase64,
     } = body;
 
-    if (!title || typeof title !== 'string' || title.trim().length < 3) {
+    const cleanTitle = sanitizePlainText(title, 100);
+    if (!cleanTitle || cleanTitle.length < 3) {
       return NextResponse.json(
         { success: false, error: 'Game title must be at least 3 characters long.' },
         { status: 400 }
@@ -114,38 +123,90 @@ export async function POST(req: NextRequest) {
     else if (rawPlayerMode === 'BOTH') playerMode = 'BOTH';
     else playerMode = 'SINGLEPLAYER';
 
-    const gameplayVideoUrl = String(rawGameplayVideoUrl || rawPreviewVideoUrl || '').trim();
+    const rawVideoCandidate = rawGameplayVideoUrl || rawPreviewVideoUrl || '';
+    const gameplayVideoUrl = rawVideoCandidate ? sanitizeSafeUrl(rawVideoCandidate, { allowRelative: true }) : '';
+    if (gameplayVideoUrl === null) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid gameplay video URL.' },
+        { status: 400 }
+      );
+    }
+
+    const cleanThumbnailUrl = sanitizeSafeUrl(thumbnailUrl, { allowRelative: true });
+    if (cleanThumbnailUrl === null) {
+      return NextResponse.json({ success: false, error: 'Invalid thumbnail URL.' }, { status: 400 });
+    }
+    const cleanBannerUrl = sanitizeSafeUrl(bannerUrl, { allowRelative: true });
+    if (cleanBannerUrl === null) {
+      return NextResponse.json({ success: false, error: 'Invalid banner URL.' }, { status: 400 });
+    }
 
     // Normalize slug
-    const cleanSlug = (rawSlug || title)
+    const slugSource = typeof rawSlug === 'string' && rawSlug.trim() ? rawSlug : cleanTitle;
+    const cleanSlug = slugSource
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)+/g, '');
+    if (!cleanSlug) {
+      return NextResponse.json(
+        { success: false, error: 'Game title or slug must include alphanumeric characters.' },
+        { status: 400 }
+      );
+    }
 
     // Check existing game (explicit edit ID first so title/slug edits don't create duplicates, then slug lookup)
     const explicitEditGame = body.editingGameId ? gvDb.getGameById(body.editingGameId) : undefined;
     const slugOwnerGame = gvDb.getGameBySlug(cleanSlug);
-    if (slugOwnerGame && slugOwnerGame.developerId !== user.userId && user.role !== 'ADMIN') {
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    if (slugOwnerGame && slugOwnerGame.developerId !== user.userId && !isAdmin) {
       return NextResponse.json(
         { success: false, error: `Game URL slug "${cleanSlug}" is already claimed by another studio.` },
         { status: 409 }
       );
     }
     const existingGame =
-      explicitEditGame && (explicitEditGame.developerId === user.userId || user.role === 'ADMIN')
+      explicitEditGame && (explicitEditGame.developerId === user.userId || isAdmin)
         ? explicitEditGame
         : slugOwnerGame;
+    if (
+      existingGame?.status === 'REJECTED' &&
+      !body.uploadSessionId &&
+      !tempUploadId &&
+      !fileBase64
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'This game was rejected by Admin. You must upload a fresh game ZIP build archive before resubmitting for review.',
+        },
+        { status: 400 }
+      );
+    }
+
     const effectiveSlug = existingGame ? existingGame.slug : cleanSlug;
     let gameId = existingGame ? existingGame.id : `game-${effectiveSlug}`;
 
-    const semver = (versionNumber || '1.0.0').trim();
+    const semver = typeof versionNumber === 'string' && versionNumber.trim() ? versionNumber.trim() : '1.0.0';
+    if (!isSafePathSegment(semver)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid versionNumber format.' },
+        { status: 400 }
+      );
+    }
     const baseVersionId = `ver-${effectiveSlug}-${semver.replace(/\./g, '_')}`;
     const versionId = gvDb.getVersionById(baseVersionId)
       ? `${baseVersionId}-${Date.now().toString(36).slice(-4)}`
       : baseVersionId;
 
+    const cleanShortDesc = shortDescription !== undefined ? sanitizePlainText(shortDescription, 300) : '';
+    const cleanFullDesc = fullDescription !== undefined ? sanitizePlainText(fullDescription, 5000) : '';
+    const cleanControls = controlsGuide !== undefined ? sanitizePlainText(controlsGuide, 1000) : '';
+    const cleanEngine = sanitizePlainText(engine || 'HTML5 Canvas', 50) || 'HTML5 Canvas';
+    const cleanChangelog = changelog !== undefined ? sanitizePlainText(changelog, 1000) : '';
+
     // 4. Archive Ingestion & Destination Setup
-    const targetDir = path.join(process.cwd(), '.data', 'games', gameId, versionId);
+    const targetDir = path.join(getRuntimeDataDir(), 'games', gameId, versionId);
     let archiveChecksum = 'sha256-pending';
     let archiveSizeBytes = 0;
     let scanResults: any = {
@@ -193,11 +254,17 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.uploadSessionId) {
-      const session = gvDb.getUploadSession(body.uploadSessionId);
+      const session = gvDb.getUploadSession(String(body.uploadSessionId));
       if (!session) {
         return NextResponse.json(
           { success: false, error: 'Upload session not found or expired. Please upload your ZIP bundle again.' },
           { status: 404 }
+        );
+      }
+      if (session.developerId !== user.userId && !isAdmin) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: Upload session belongs to another studio.' },
+          { status: 403 }
         );
       }
       const storageObj = await gameverseStorage.getObject(session.storageKey);
@@ -210,7 +277,32 @@ export async function POST(req: NextRequest) {
       const ingested = await ingestZipBuffer(storageObj.body, 'Uploaded archive failed security validation.');
       if (ingested.errorResponse) return ingested.errorResponse;
     } else if (tempUploadId) {
-      const stagingDir = path.join(process.cwd(), '.data', 'staging', tempUploadId);
+      if (!isSafePathSegment(tempUploadId, /^[a-zA-Z0-9_-]+$/)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid temporary upload identifier.' },
+          { status: 400 }
+        );
+      }
+      const stagingRoot = path.resolve(getRuntimeDataDir(), 'staging');
+      const stagingDir = path.resolve(stagingRoot, tempUploadId);
+      if (!stagingDir.startsWith(`${stagingRoot}${path.sep}`)) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid temporary upload staging path.' },
+          { status: 400 }
+        );
+      }
+      const ownerMarkerPath = path.join(stagingDir, '.staging_owner.json');
+      if (fs.existsSync(ownerMarkerPath)) {
+        try {
+          const ownerMeta = JSON.parse(fs.readFileSync(ownerMarkerPath, 'utf8'));
+          if (ownerMeta?.developerId && ownerMeta.developerId !== user.userId && !isAdmin) {
+            return NextResponse.json(
+              { success: false, error: 'Forbidden: Temporary staging build belongs to another studio.' },
+              { status: 403 }
+            );
+          }
+        } catch {}
+      }
       const rawZipPath = path.join(stagingDir, '__raw_build.zip');
 
       if (fs.existsSync(rawZipPath)) {
@@ -219,10 +311,16 @@ export async function POST(req: NextRequest) {
         if (ingested.errorResponse) return ingested.errorResponse;
       } else if (fs.existsSync(stagingDir)) {
         // Copy extracted files from staging and synchronize with cloud storage
-        fs.cpSync(stagingDir, targetDir, { recursive: true });
+        fs.cpSync(stagingDir, targetDir, {
+          recursive: true,
+          filter: (src) => path.basename(src) !== '.staging_owner.json',
+        });
         await syncExtractedBuildToCloudStorage(targetDir, gameId, semver, versionId);
       }
     } else if (fileBase64) {
+      if (typeof fileBase64 !== 'string') {
+        return NextResponse.json({ success: false, error: 'Invalid fileBase64 payload.' }, { status: 400 });
+      }
       const buffer = Buffer.from(fileBase64, 'base64');
       const ingested = await ingestZipBuffer(buffer, 'Archive validation failed.');
       if (ingested.errorResponse) return ingested.errorResponse;
@@ -230,7 +328,7 @@ export async function POST(req: NextRequest) {
       // Preserve existing runnable build if developer is updating metadata or responding without a new ZIP
       const prevVersionId = existingGame?.currentVersionId;
       const prevDir = prevVersionId
-        ? path.join(process.cwd(), '.data', 'games', gameId, prevVersionId)
+        ? path.join(getRuntimeDataDir(), 'games', gameId, prevVersionId)
         : null;
 
       if (prevDir && fs.existsSync(prevDir) && fs.existsSync(path.join(prevDir, 'index.html'))) {
@@ -245,7 +343,7 @@ export async function POST(req: NextRequest) {
         }
         fs.writeFileSync(
           path.join(targetDir, 'index.html'),
-          `<!DOCTYPE html><html><body><h1>${title}</h1><p>Engine: ${engine || 'HTML5'}</p></body></html>`
+          `<!DOCTYPE html><html><body><h1>${escapeHtml(cleanTitle)}</h1><p>Engine: ${escapeHtml(cleanEngine)}</p></body></html>`
         );
       }
     }
@@ -258,19 +356,19 @@ export async function POST(req: NextRequest) {
         developerId: user.userId,
         developerName: user.name || 'Studio Developer',
         categoryId: categoryId || 'cat-arcade',
-        categoryName: categoryName || 'Arcade',
+        categoryName: sanitizePlainText(categoryName || 'Arcade', 60) || 'Arcade',
         mainCategory: body.mainCategory === 'NON_VEG' ? 'NON_VEG' : 'VEG',
-        subCategory: (categoryName || 'Arcade').toLowerCase(),
+        subCategory: (sanitizePlainText(categoryName || 'Arcade', 60) || 'arcade').toLowerCase(),
         slug: cleanSlug,
-        title,
-        shortDescription: shortDescription || `${title} - Web game by ${user.name}`,
-        fullDescription: fullDescription || shortDescription || '',
-        controlsGuide: controlsGuide || 'Keyboard & Mouse',
-        engine: engine || 'HTML5 Canvas',
+        title: cleanTitle,
+        shortDescription: cleanShortDesc || `${cleanTitle} - Web game by ${user.name}`,
+        fullDescription: cleanFullDesc || cleanShortDesc || '',
+        controlsGuide: cleanControls || 'Keyboard & Mouse',
+        engine: cleanEngine,
         orientation: (orientation as Orientation) || 'LANDSCAPE',
-        thumbnailUrl: thumbnailUrl || '/images/placeholders/thumb.png',
-        bannerUrl: bannerUrl || '/images/placeholders/banner.png',
-        screenshots: screenshots || [],
+        thumbnailUrl: cleanThumbnailUrl || '/images/placeholders/thumb.png',
+        bannerUrl: cleanBannerUrl || '/images/placeholders/banner.png',
+        screenshots: Array.isArray(screenshots) ? screenshots.filter((s: any) => sanitizeSafeUrl(s, { allowRelative: true })) : [],
         currentVersionId: versionId,
         status: 'SUBMITTED',
         developedBy,
@@ -281,25 +379,30 @@ export async function POST(req: NextRequest) {
       });
     } else {
       const updates: any = {
-        title: title || game.title,
-        shortDescription: shortDescription || game.shortDescription,
-        fullDescription: fullDescription || game.fullDescription,
-        controlsGuide: controlsGuide || game.controlsGuide,
+        title: cleanTitle || game.title,
+        shortDescription: cleanShortDesc || game.shortDescription,
+        fullDescription: cleanFullDesc || game.fullDescription,
+        controlsGuide: cleanControls || game.controlsGuide,
         developedBy,
         developmentType: developedBy,
         playerMode: playerMode || game.playerMode,
         gameplayVideoUrl: gameplayVideoUrl || game.gameplayVideoUrl,
         previewVideoUrl: gameplayVideoUrl || game.previewVideoUrl,
-        // Keep already live game PUBLISHED so players stay uninterrupted while Admin reviews the submitted update ticket
-        status: game.status === 'PUBLISHED' ? 'PUBLISHED' : 'SUBMITTED',
+        // Keep already live game PUBLISHED so players stay uninterrupted, and keep paused games UNPUBLISHED until Admin decides to unpause
+        status:
+          game.status === 'PUBLISHED'
+            ? 'PUBLISHED'
+            : game.status === 'UNPUBLISHED'
+            ? 'UNPUBLISHED'
+            : 'SUBMITTED',
       };
-      if (thumbnailUrl) updates.thumbnailUrl = thumbnailUrl;
-      if (bannerUrl) updates.bannerUrl = bannerUrl;
-      if (categoryId) updates.categoryId = categoryId;
-      if (categoryName) updates.categoryName = categoryName;
+      if (cleanThumbnailUrl) updates.thumbnailUrl = cleanThumbnailUrl;
+      if (cleanBannerUrl) updates.bannerUrl = cleanBannerUrl;
+      if (categoryId) updates.categoryId = sanitizePlainText(categoryId, 60);
+      if (categoryName) updates.categoryName = sanitizePlainText(categoryName, 60);
       if (body.mainCategory) updates.mainCategory = body.mainCategory === 'NON_VEG' ? 'NON_VEG' : 'VEG';
       if (orientation) updates.orientation = orientation;
-      if (engine) updates.engine = engine;
+      if (engine) updates.engine = cleanEngine;
       if (body.uploadSessionId || tempUploadId || fileBase64) {
         // Keep currently verified live build active for players until Admin QA approves the new candidate build
         if (game.status !== 'PUBLISHED') {
@@ -314,7 +417,7 @@ export async function POST(req: NextRequest) {
       id: versionId,
       gameId,
       versionNumber: semver,
-      changelog: changelog || 'Initial release submission.',
+      changelog: cleanChangelog || 'Initial release submission.',
       entryFile: 'index.html',
       archiveChecksum,
       archiveSizeBytes,
@@ -356,6 +459,7 @@ export async function POST(req: NextRequest) {
       gameId,
       gameTitle: title,
       developerName: user.name,
+      developerId: user.userId,
       manualNotes: body.requestRef
         ? `Resubmitted in response to Admin Change Request (${body.requestRef}). Updated game information & assets.`
         : (changelog || (existingGame ? 'Updated game details submitted for Admin review.' : 'Initial QA build submission.')),
@@ -367,6 +471,7 @@ export async function POST(req: NextRequest) {
         cspViolationsCount: 0,
       },
     });
+    gvDb.resolveOpenChangeRequestsForGame(gameId, submission.id);
 
     // Audit Logging
     gvDb.logAudit({
@@ -397,9 +502,9 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Game submission failed: ${err.message}` },
+      { success: false, error: 'Game submission failed.' },
       { status: 500 }
     );
   }

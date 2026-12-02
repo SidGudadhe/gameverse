@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
 import { requireRole } from '@/lib/security/middleware';
+import { isSafePathSegment } from '@/lib/security';
+import { sanitizePlainText } from '@/lib/community';
 import { gvDb } from '@/lib/database';
 import {
   gameverseStorage,
@@ -12,6 +14,7 @@ import {
   UPLOAD_SECURITY_LIMITS,
 } from '@/lib/storage/scanner';
 import { extractArchiveSafely } from '@/lib/security';
+import { getRuntimeDataDir } from '@/lib/runtime-paths';
 
 export async function GET(
   req: NextRequest,
@@ -51,9 +54,9 @@ export async function GET(
       rollbacks,
       storageMetrics,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to retrieve versions: ${err.message}` },
+      { success: false, error: 'Failed to retrieve versions.' },
       { status: 500 }
     );
   }
@@ -77,8 +80,11 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Access denied.' }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { versionNumber, changelog, entryPoint, uploadSessionId } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { versionNumber, changelog, entryPoint, uploadSessionId } = body as Record<string, any>;
 
     if (!versionNumber || typeof versionNumber !== 'string') {
       return NextResponse.json(
@@ -88,6 +94,12 @@ export async function POST(
     }
 
     const cleanVer = versionNumber.trim();
+    if (!isSafePathSegment(cleanVer)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid versionNumber characters. Use digits, letters, dots, underscores, or hyphens.' },
+        { status: 400 }
+      );
+    }
     const existingVersions = gvDb.getVersionsByGameId(game.id);
     if (existingVersions.some((v) => v.versionNumber === cleanVer)) {
       return NextResponse.json(
@@ -96,7 +108,7 @@ export async function POST(
       );
     }
 
-    if (!uploadSessionId) {
+    if (!uploadSessionId || typeof uploadSessionId !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Missing uploadSessionId for the uploaded ZIP bundle.' },
         { status: 400 }
@@ -108,6 +120,14 @@ export async function POST(
       return NextResponse.json(
         { success: false, error: 'Upload session not found.' },
         { status: 404 }
+      );
+    }
+
+    const isAdmin = user.role === 'ADMIN' || user.role === 'SUPER_ADMIN';
+    if (session.developerId !== user.userId && !isAdmin) {
+      return NextResponse.json(
+        { success: false, error: 'Access denied: upload session belongs to another studio.' },
+        { status: 403 }
       );
     }
 
@@ -139,14 +159,18 @@ export async function POST(
 
     const versionId = `ver-${game.slug}-${cleanVer.replace(/\./g, '_')}`;
     const storagePrefix = `games/${game.id}/versions/${cleanVer}`;
-    const targetDir = path.join(process.cwd(), '.data', 'games', game.id, versionId);
+    const targetDir = path.join(getRuntimeDataDir(), 'games', game.id, versionId);
 
     // Extract archive safely into local sandbox directory (respecting wrapper unwrapping & ZIP limits)
+    const rawEntry = typeof entryPoint === 'string' ? entryPoint.replace(/\\/g, '/').replace(/^\/+/, '') : 'index.html';
+    const cleanEntryPoint = rawEntry && !rawEntry.includes('..') ? rawEntry : 'index.html';
+    const cleanChangelog = sanitizePlainText(changelog, 1000);
+
     const extractResult = extractArchiveSafely(storageObj.body, targetDir, {
       maxCompressedBytes: UPLOAD_SECURITY_LIMITS.MAX_ZIP_SIZE_BYTES,
       maxUncompressedBytes: UPLOAD_SECURITY_LIMITS.MAX_UNCOMPRESSED_SIZE_BYTES,
       maxFileCount: UPLOAD_SECURITY_LIMITS.MAX_FILE_COUNT,
-      customEntryPoint: entryPoint || 'index.html',
+      customEntryPoint: cleanEntryPoint,
     });
     if (!extractResult.success) {
       return NextResponse.json(
@@ -176,8 +200,8 @@ export async function POST(
       id: versionId,
       gameId: game.id,
       versionNumber: cleanVer,
-      changelog: changelog || `Update build ${cleanVer}`,
-      entryFile: entryPoint || 'index.html',
+      changelog: cleanChangelog || `Update build ${cleanVer}`,
+      entryFile: cleanEntryPoint,
       archiveChecksum: scanResult.sha256,
       archiveSizeBytes: storageObj.contentLength,
       status: 'SUBMITTED',
@@ -197,6 +221,7 @@ export async function POST(
       gameId: game.id,
       gameTitle: game.title,
       developerName: game.developerName,
+      developerId: game.developerId,
       manualNotes: changelog || `Build update to ${cleanVer}`,
       automatedChecks: {
         entryPageLoads: scanResult.hasEntryFile,
@@ -206,6 +231,14 @@ export async function POST(
         cspViolationsCount: 0,
       },
     });
+    gvDb.resolveOpenChangeRequestsForGame(game.id, submission.id);
+
+    if (game.status === 'REJECTED' || game.status === 'CHANGES_REQUESTED') {
+      gvDb.updateGame(game.id, {
+        status: 'SUBMITTED',
+        currentVersionId: versionId,
+      });
+    }
 
     // Update storage metrics
     gvDb.updateStorageMetrics(game.id, user.userId, {
@@ -240,9 +273,9 @@ export async function POST(
       },
       { status: 201 }
     );
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to create new game version: ${err.message}` },
+      { success: false, error: 'Failed to create new game version.' },
       { status: 500 }
     );
   }

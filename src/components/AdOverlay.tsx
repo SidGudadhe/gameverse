@@ -79,6 +79,11 @@ export default function AdOverlay({
   }, [isMuted]);
 
   useEffect(() => {
+    setElapsedSeconds(0);
+    completedRef.current = false;
+  }, [ad.id, format]);
+
+  useEffect(() => {
     completedRef.current = false;
     timerRef.current = setInterval(() => {
       setElapsedSeconds((prev) => {
@@ -94,14 +99,16 @@ export default function AdOverlay({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [totalDuration]);
+  }, [totalDuration, ad.id]);
 
   useEffect(() => {
     if (elapsedSeconds >= totalDuration && !completedRef.current) {
       completedRef.current = true;
-      onAdComplete(totalDuration, false, ad.rewardType || 'EXTRA_LIFE');
+      const isRewardedFormat = format === 'REWARDED' || format === 'BONUS_REWARD';
+      const reward = isRewardedFormat ? ad.rewardType || 'EXTRA_LIFE' : undefined;
+      onAdComplete(totalDuration, false, reward);
     }
-  }, [elapsedSeconds, totalDuration, onAdComplete, ad.rewardType]);
+  }, [elapsedSeconds, totalDuration, onAdComplete, ad.rewardType, format]);
 
   const handleSkip = () => {
     if (!canSkip || completedRef.current) return;
@@ -113,20 +120,35 @@ export default function AdOverlay({
   const handleCtaClick = () => {
     setHasClicked(true);
     onAdClicked?.();
-    window.open(ad.ctaUrl, '_blank', 'noopener,noreferrer');
+    if (ad.ctaUrl && (/^https?:\/\//i.test(ad.ctaUrl) || ad.ctaUrl.startsWith('/'))) {
+      window.open(ad.ctaUrl, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const progressPercent = Math.min(100, (elapsedSeconds / totalDuration) * 100);
   const domainText = ad.domain || (ad.ctaUrl ? ad.ctaUrl.replace(/^https?:\/\//, '').split('/')[0] : 'advertiser.com');
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-between bg-black overflow-hidden select-none text-white animate-fade-in font-sans">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sponsored Advertisement"
+      onKeyDown={(e) => e.stopPropagation()}
+      className="absolute inset-0 z-40 flex flex-col justify-between bg-black overflow-hidden select-none text-white animate-fade-in font-sans"
+    >
       {/* ================= CINEMATIC VIDEO / MEDIA BACKGROUND ================= */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
         {/* Full-bleed commercial poster with subtle Ken Burns zoom */}
         <img
-          src={ad.imageUrl}
+          src={ad.imageUrl || '/images/placeholders/banner.png'}
           alt={ad.title}
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (!img.dataset.fallbackApplied) {
+              img.dataset.fallbackApplied = '1';
+              img.src = '/images/placeholders/banner.png';
+            }
+          }}
           className="w-full h-full object-cover opacity-60 scale-105 animate-[pulse_6s_ease-in-out_infinite] transition-transform duration-1000"
         />
         {/* Cinematic gradient vignette */}
@@ -267,12 +289,13 @@ export default function AdOverlay({
             <div className="px-3.5 py-2 rounded-xl bg-black/80 border border-white/15 text-xs font-mono text-white/90 flex items-center gap-2 shadow-xl backdrop-blur-md">
               <span className="w-2 h-2 rounded-full bg-[#FFCC00] animate-pulse" />
               <span>
-                {format === 'REWARDED' ? 'Reward in' : 'Video ends in'}{' '}
+                {format === 'REWARDED' || format === 'BONUS_REWARD' ? 'Reward in' : 'Video ends in'}{' '}
                 <span className="font-bold text-[#FFCC00]">{remainingSeconds}s</span>
               </span>
             </div>
           ) : canSkip ? (
             <button
+              type="button"
               onClick={handleSkip}
               className="group flex items-center gap-2 px-4 py-2 rounded-xl bg-black/80 hover:bg-black text-white font-bold text-xs sm:text-sm border border-white/30 backdrop-blur-md transition-all shadow-xl hover:border-white/60 active:scale-95 cursor-pointer"
             >

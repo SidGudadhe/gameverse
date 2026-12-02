@@ -11,7 +11,11 @@ export async function GET(req: NextRequest) {
     const userId = auth?.userId;
 
     const { searchParams } = new URL(req.url);
-    const mainCategoryParam = (searchParams.get('mainCategory') || searchParams.get('type') || '').toUpperCase();
+    const rawMain = (searchParams.get('mainCategory') || searchParams.get('type') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/-/g, '_');
+    const mainCategoryParam = rawMain === 'NONVEG' ? 'NON_VEG' : rawMain;
     const mainCategory = (mainCategoryParam === 'VEG' || mainCategoryParam === 'NON_VEG') ? (mainCategoryParam as 'VEG' | 'NON_VEG') : undefined;
 
     const rawCategories = gvDb.getCategories(mainCategory);
@@ -45,9 +49,9 @@ export async function GET(req: NextRequest) {
       categories,
       mainCategories,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to fetch categories: ${err.message}` },
+      { success: false, error: 'Failed to fetch categories' },
       { status: 500 }
     );
   }

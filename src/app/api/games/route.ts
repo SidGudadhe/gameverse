@@ -10,8 +10,10 @@ export async function GET(req: NextRequest) {
     const orientationQuery = searchParams.get('orientation') || undefined;
     const sortParam = searchParams.get('sort') || 'trending';
     const featuredParam = searchParams.get('featured');
-    const limit = Math.min(parseInt(searchParams.get('limit') || '24', 10), 100);
-    const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10), 0);
+    const rawLimit = parseInt(searchParams.get('limit') || '24', 10);
+    const rawOffset = parseInt(searchParams.get('offset') || '0', 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 24, 100);
+    const offset = Math.max(Number.isFinite(rawOffset) ? rawOffset : 0, 0);
 
     // Only return PUBLISHED games to the public catalog
     let games = gvDb.getGames({ status: 'PUBLISHED' });
@@ -27,8 +29,12 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Main Category filter: VEG or NON_VEG
-    const mainCategoryQuery = (searchParams.get('mainCategory') || searchParams.get('type') || '').toUpperCase();
+    // Main Category filter: VEG or NON_VEG (supports non-veg hyphenated alias)
+    const rawMain = (searchParams.get('mainCategory') || searchParams.get('type') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/-/g, '_');
+    const mainCategoryQuery = rawMain === 'NONVEG' ? 'NON_VEG' : rawMain;
     if (mainCategoryQuery === 'VEG' || mainCategoryQuery === 'NON_VEG') {
       games = games.filter((g) => (g.mainCategory || 'VEG') === mainCategoryQuery);
     }
@@ -37,15 +43,15 @@ export async function GET(req: NextRequest) {
     if (searchQuery) {
       games = games.filter(
         (g) =>
-          g.title.toLowerCase().includes(searchQuery) ||
-          g.shortDescription.toLowerCase().includes(searchQuery) ||
-          g.developerName.toLowerCase().includes(searchQuery)
+          (g.title || '').toLowerCase().includes(searchQuery) ||
+          (g.shortDescription || '').toLowerCase().includes(searchQuery) ||
+          (g.developerName || '').toLowerCase().includes(searchQuery)
       );
     }
 
     // Engine filter
     if (engineQuery && engineQuery !== 'all') {
-      games = games.filter((g) => g.engine.toLowerCase().includes(engineQuery.toLowerCase()));
+      games = games.filter((g) => (g.engine || '').toLowerCase().includes(engineQuery.toLowerCase()));
     }
 
     // Orientation filter
@@ -89,9 +95,9 @@ export async function GET(req: NextRequest) {
       limit,
       games: paginated,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to fetch public games catalog: ${err.message}` },
+      { success: false, error: 'Failed to fetch public games catalog' },
       { status: 500 }
     );
   }

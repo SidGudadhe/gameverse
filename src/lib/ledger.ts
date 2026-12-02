@@ -17,6 +17,11 @@ export function getCreatorPayoutSummary(creatorId: string): PayoutSummary {
   const availableBalance =
     Math.round(availableRecords.reduce((acc, r) => acc + r.creatorShare, 0) * 100) / 100;
 
+  // Pending / Processing Withdrawals
+  const pendingRecords = records.filter((r) => r.status === 'PENDING' || r.status === 'PROCESSING');
+  const pendingWithdrawalBalance =
+    Math.round(pendingRecords.reduce((acc, r) => acc + r.creatorShare, 0) * 100) / 100;
+
   // Estimated Current MTD Balance
   const estimatedRecords = records.filter((r) => r.status === 'ESTIMATED');
   const estimatedBalance =
@@ -37,29 +42,34 @@ export function getCreatorPayoutSummary(creatorId: string): PayoutSummary {
 
   // Payout method configuration check
   const details = settings.payoutDetails || {};
+  const hasBank = Boolean(settings.bankAccount?.accountNumber);
+  const hasUpi = Boolean(settings.upi?.upiId);
   const isConfigured =
-    (!!settings.bankAccount && !!settings.bankAccount.accountNumber) ||
-    (!!settings.upi && !!settings.upi.upiId) ||
+    hasBank ||
+    hasUpi ||
     (Object.keys(details).length > 0 && Object.values(details).some((v) => !!v));
 
-  const thresholdMet = availableBalance >= MINIMUM_PAYOUT_THRESHOLD;
+  const threshold = settings.currency === 'INR' && (hasBank || hasUpi) ? 500 : MINIMUM_PAYOUT_THRESHOLD;
+  const thresholdMet = availableBalance >= threshold;
   const thresholdProgress =
-    availableBalance >= MINIMUM_PAYOUT_THRESHOLD
+    availableBalance >= threshold
       ? 100
-      : Math.round((availableBalance / MINIMUM_PAYOUT_THRESHOLD) * 1000) / 10;
+      : Math.round((availableBalance / threshold) * 1000) / 10;
 
   return {
     availableBalance,
+    pendingWithdrawalBalance,
     estimatedBalance,
     lifetimeEarnings,
     lifetimePaid,
-    threshold: MINIMUM_PAYOUT_THRESHOLD,
+    threshold,
     thresholdMet,
     thresholdProgress,
     currency: settings.currency || 'INR',
     studioVerified: settings.studioVerified ?? true,
     payoutMethod: {
       method: settings.payoutMethod || 'BANK_AND_UPI',
+      defaultChannel: settings.defaultChannel || (hasUpi && !hasBank ? 'UPI' : 'BANK_WIRE'),
       details,
       bankAccount: settings.bankAccount,
       upi: settings.upi,
@@ -174,7 +184,7 @@ export function disbursePayoutBatch(
 
   for (const id of recordIds) {
     const record = gvDb.getFinancialRecordById(id);
-    if (record && (record.status === 'PROCESSING' || record.status === 'FINALIZED')) {
+    if (record && (record.status === 'PENDING' || record.status === 'PROCESSING' || record.status === 'FINALIZED')) {
       gvDb.updateFinancialRecord(id, {
         status: 'PAID',
         paidAt: now,
@@ -190,6 +200,99 @@ export function disbursePayoutBatch(
     disbursedAmount: Math.round(disbursedAmount * 100) / 100,
     recordsUpdated,
   };
+}
+
+/**
+ * Atomically deducts `amount` from a creator's FINALIZED balance (oldest first)
+ * and creates a PENDING withdrawal request record so double-withdrawals cannot occur.
+ */
+export function allocateAndCreateWithdrawal(params: {
+  creatorId: string;
+  amount: number;
+  payoutMethod: string;
+  payoutDestination: string;
+  payoutReference: string;
+  note?: string;
+  currency?: string;
+}): FinancialLedgerRecord {
+  const { creatorId, amount, payoutMethod, payoutDestination, payoutReference, note, currency } = params;
+  const finalizedRecords = gvDb
+    .getFinancialRecords({ creatorId })
+    .filter((r) => r.status === 'FINALIZED')
+    .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+
+  let remainingToDeduct = Math.round(amount * 100) / 100;
+
+  for (const rec of finalizedRecords) {
+    if (remainingToDeduct <= 0.001) break;
+    if (rec.creatorShare <= remainingToDeduct + 0.001) {
+      remainingToDeduct = Math.round((remainingToDeduct - rec.creatorShare) * 100) / 100;
+      gvDb.deleteFinancialRecord(rec.id);
+    } else {
+      const nextShare = Math.round((rec.creatorShare - remainingToDeduct) * 100) / 100;
+      const ratio = rec.creatorShare > 0 ? nextShare / rec.creatorShare : 0;
+      gvDb.updateFinancialRecord(rec.id, {
+        creatorShare: nextShare,
+        grossRevenue: Math.round(rec.grossRevenue * ratio * 100) / 100,
+        deductions: Math.round(rec.deductions * ratio * 100) / 100,
+        netRevenue: Math.round(rec.netRevenue * ratio * 100) / 100,
+      });
+      remainingToDeduct = 0;
+    }
+  }
+
+  return gvDb.createFinancialRecord({
+    creatorId,
+    gameId: 'all-titles',
+    gameTitle: 'Studio In-Game Ad Withdrawal',
+    period: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+    recordType: 'WITHDRAWAL',
+    grossRevenue: amount,
+    deductions: 0,
+    netRevenue: amount,
+    creatorShare: amount,
+    currency: currency || 'INR',
+    status: 'PENDING',
+    payoutMethod,
+    payoutDestination,
+    payoutReference,
+    note,
+  });
+}
+
+/**
+ * Rejects a PENDING withdrawal request and restores the deducted balance back to FINALIZED.
+ */
+export function rejectWithdrawalAndRefund(
+  recordId: string,
+  rejectionReason: string
+): { success: boolean; refundedAmount: number; error?: string } {
+  const record = gvDb.getFinancialRecordById(recordId);
+  if (!record || (record.status !== 'PENDING' && record.status !== 'PROCESSING')) {
+    return { success: false, refundedAmount: 0, error: 'Pending withdrawal record not found.' };
+  }
+
+  gvDb.updateFinancialRecord(record.id, {
+    status: 'REJECT',
+    rejectionReason: rejectionReason || 'Transfer declined during payout verification.',
+  });
+
+  // Restore finalized balance so funds are never lost on failed transfer
+  gvDb.createFinancialRecord({
+    creatorId: record.creatorId,
+    gameId: record.gameId || 'all-titles',
+    gameTitle: `Returned Withdrawal (${record.payoutReference || record.id})`,
+    period: record.period,
+    recordType: 'EARNING',
+    grossRevenue: record.creatorShare * 2,
+    deductions: 0,
+    netRevenue: record.creatorShare * 2,
+    creatorShare: record.creatorShare,
+    currency: record.currency || 'INR',
+    status: 'FINALIZED',
+  });
+
+  return { success: true, refundedAmount: record.creatorShare };
 }
 
 /**

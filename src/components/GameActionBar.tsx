@@ -28,11 +28,15 @@ export default function GameActionBar({
   const [reported, setReported] = useState(false);
 
   useEffect(() => {
-    if (!gameId || !isAuthenticated) return;
+    if (!isAuthenticated) {
+      setIsFavorited(false);
+      return;
+    }
+    if (!gameId) return;
     fetch(`/api/player/favorites/${gameId}`)
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data.isFavorited !== undefined) {
+        if (data && data.isFavorited !== undefined) {
           setIsFavorited(data.isFavorited);
         }
       })
@@ -49,19 +53,20 @@ export default function GameActionBar({
     if (!gameId) return;
 
     try {
-      if (nextState) {
-        await fetch('/api/player/favorites', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gameId }),
-        });
-      } else {
-        await fetch(`/api/player/favorites/${gameId}`, {
-          method: 'DELETE',
-        });
+      const res = nextState
+        ? await fetch('/api/player/favorites', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gameId }),
+          })
+        : await fetch(`/api/player/favorites/${gameId}`, {
+            method: 'DELETE',
+          });
+      if (!res.ok) {
+        setIsFavorited(!nextState);
       }
     } catch {
-      // Non-blocking
+      setIsFavorited(!nextState);
     }
   };
 
@@ -69,6 +74,7 @@ export default function GameActionBar({
     <>
       <div className="flex items-center gap-2.5 w-full md:w-auto">
         <button
+          type="button"
           onClick={handleFavorite}
           className={`flex-1 md:flex-initial flex items-center justify-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl border transition-all cursor-pointer ${
             isFavorited
@@ -81,6 +87,7 @@ export default function GameActionBar({
         </button>
 
         <button
+          type="button"
           onClick={() => setIsShareOpen(true)}
           className="flex-1 md:flex-initial flex items-center justify-center gap-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold px-4 py-2.5 rounded-xl transition-all shadow-2xs cursor-pointer"
         >
@@ -89,6 +96,7 @@ export default function GameActionBar({
         </button>
 
         <button
+          type="button"
           onClick={() => setIsReportOpen(true)}
           className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
             reported

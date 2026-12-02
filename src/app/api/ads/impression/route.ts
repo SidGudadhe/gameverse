@@ -2,11 +2,31 @@ import { NextRequest, NextResponse } from 'next/server';
 import { gvDb } from '../../../../lib/database';
 import { AdFormat } from '../../../../types';
 import { calculateAdRevenue, AD_CONFIG } from '../../../../lib/ads';
-import { detectBot } from '../../../../lib/analytics';
+import { detectBot, hashIpAddress } from '../../../../lib/analytics';
+import { checkRateLimit, extractAuth } from '../../../../lib/security/middleware';
+import { validateReferralAttribution } from '../../../../lib/referrals';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const rawIp = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '127.0.0.1';
+    const ipHash = hashIpAddress(rawIp);
+
+    const rate = checkRateLimit(`ad_impression:${ipHash}`, 90, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Ad impression rate limit exceeded.' },
+        { status: 429 }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Invalid JSON request payload' },
+        { status: 400 }
+      );
+    }
+
     const {
       gameId,
       sessionToken,
@@ -15,9 +35,9 @@ export async function POST(req: NextRequest) {
       completed = true,
       clicked = false,
       referralToken,
-    } = body;
+    } = body as Record<string, any>;
 
-    if (!gameId || !sessionToken || !format) {
+    if (!gameId || typeof gameId !== 'string' || !sessionToken || typeof sessionToken !== 'string' || !format || typeof format !== 'string') {
       return NextResponse.json(
         { error: 'Missing required fields: gameId, sessionToken, and format are required' },
         { status: 400 }
@@ -31,10 +51,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Verify game exists
+    // Verify game exists and is published
     const game = gvDb.findGameById(gameId);
-    if (!game) {
+    if (!game || game.status !== 'PUBLISHED') {
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
+    }
+
+    // Prevent impression replay flooding per session + format
+    const recent = gvDb.getRecentAdImpression(sessionToken, format as AdFormat);
+    if (recent) {
+      if (format === 'PREROLL') {
+        return NextResponse.json(
+          { error: 'Duplicate preroll ad impression rejected for this session.' },
+          { status: 429 }
+        );
+      }
+      const elapsedSec = Math.floor((Date.now() - new Date(recent.createdAt).getTime()) / 1000);
+      if (elapsedSec < AD_CONFIG.REWARDED_COOLDOWN_SECONDS) {
+        return NextResponse.json(
+          { error: 'Ad impression cooldown active for this session.' },
+          { status: 429 }
+        );
+      }
     }
 
     const creatorId = game.developerId;
@@ -43,16 +81,30 @@ export async function POST(req: NextRequest) {
     const userAgent = req.headers.get('user-agent');
     const { isBot } = detectBot(userAgent);
 
+    const parsedDuration = typeof durationSeconds === 'number' ? durationSeconds : Number(durationSeconds);
+    const safeDuration = Number.isFinite(parsedDuration) ? Math.max(0, Math.min(3600, parsedDuration)) : 0;
+
     // Validate completion criteria: duration must be >= MIN_VIEW_DURATION_SECONDS (3s)
-    const isDurationValid = Number(durationSeconds) >= AD_CONFIG.MIN_VIEW_DURATION_SECONDS;
+    const isDurationValid = safeDuration >= AD_CONFIG.MIN_VIEW_DURATION_SECONDS;
     const isCompleted = Boolean(completed) && isDurationValid;
 
-    // Check referral attribution
+    // Check referral attribution with anti-self-referral validation
+    const authUser = extractAuth(req);
     let isReferral = false;
-    if (referralToken) {
-      const refLink = gvDb.getReferralLinkByToken(referralToken);
-      if (refLink && refLink.creatorId === creatorId && refLink.gameId === gameId) {
-        isReferral = true;
+    let verifiedReferralToken: string | undefined;
+    if (typeof referralToken === 'string' && referralToken.trim()) {
+      const refLink = gvDb.getReferralLinkByToken(referralToken.trim());
+      if (refLink && refLink.creatorId === creatorId && refLink.gameId === game.id) {
+        const attrCheck = validateReferralAttribution({
+          referralToken: refLink.token,
+          creatorId,
+          playerId: authUser?.userId,
+          ipHash,
+        });
+        if (attrCheck.isValid) {
+          isReferral = true;
+          verifiedReferralToken = refLink.token;
+        }
       }
     }
 
@@ -62,11 +114,11 @@ export async function POST(req: NextRequest) {
 
     // Persist impression in database
     const impression = gvDb.createAdImpression({
-      gameId,
+      gameId: game.id,
       creatorId,
       sessionToken,
       format: format as AdFormat,
-      durationSeconds: Number(durationSeconds) || 0,
+      durationSeconds: safeDuration,
       completed: isCompleted,
       clicked: Boolean(clicked),
       isIvt: isBot,
@@ -75,7 +127,7 @@ export async function POST(req: NextRequest) {
       netRevenue: revenue.netRevenue,
       creatorShareRate: revenue.creatorShareRate,
       creatorShareAmount: revenue.creatorShareAmount,
-      referralToken: referralToken || undefined,
+      referralToken: verifiedReferralToken,
     });
 
     return NextResponse.json({
@@ -84,7 +136,7 @@ export async function POST(req: NextRequest) {
       billable: !isNonBillable,
       metrics: {
         format,
-        durationSeconds,
+        durationSeconds: safeDuration,
         completed: isCompleted,
         isIvt: isBot,
         creatorShareAmount: revenue.creatorShareAmount,

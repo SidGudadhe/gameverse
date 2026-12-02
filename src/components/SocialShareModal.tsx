@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Share2,
@@ -8,7 +8,6 @@ import {
   Check,
   Sparkles,
   ExternalLink,
-  MessageCircle,
 } from 'lucide-react';
 import { generateSocialShareLinks } from '@/lib/referrals';
 
@@ -19,6 +18,7 @@ interface SocialShareModalProps {
   gameSlug: string;
   referralToken: string;
   thumbnailUrl?: string;
+  showReferralBadge?: boolean;
 }
 
 export default function SocialShareModal({
@@ -28,29 +28,55 @@ export default function SocialShareModal({
   gameSlug,
   referralToken,
   thumbnailUrl,
+  showReferralBadge = false,
 }: SocialShareModalProps) {
   const [copied, setCopied] = useState(false);
   const [discordCopied, setDiscordCopied] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://gameverse.com';
   const links = generateSocialShareLinks(gameTitle, gameSlug, referralToken, baseUrl);
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(links.fullUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard?.writeText(links.fullUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(false);
+    }
   };
 
-  const handleCopyDiscord = () => {
-    navigator.clipboard.writeText(links.discordCopyText);
-    setDiscordCopied(true);
-    setTimeout(() => setDiscordCopied(false), 2500);
+  const handleCopyDiscord = async () => {
+    try {
+      await navigator.clipboard?.writeText(links.discordCopyText);
+      setDiscordCopied(true);
+      setTimeout(() => setDiscordCopied(false), 2500);
+    } catch {
+      setDiscordCopied(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Share ${gameTitle}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
+    >
       <div className="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
@@ -60,12 +86,14 @@ export default function SocialShareModal({
             </div>
             <div>
               <h3 className="font-heading font-bold text-base text-slate-900">Share Game</h3>
-              <p className="text-[11px] text-slate-500">Promote and invite players to play</p>
+              <p className="text-[11px] text-slate-500">Invite friends to play instantly</p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close share dialog"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -77,23 +105,32 @@ export default function SocialShareModal({
             <img
               src={thumbnailUrl}
               alt={gameTitle}
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fallbackApplied) {
+                  img.dataset.fallbackApplied = '1';
+                  img.src = '/images/placeholders/thumb.png';
+                }
+              }}
               className="w-12 h-12 rounded-xl object-cover border border-slate-200"
             />
           )}
           <div className="min-w-0 flex-1">
             <h4 className="font-bold text-sm text-slate-900 truncate">{gameTitle}</h4>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
-                <span>Creator Referral Bonus Active</span>
-              </span>
-            </div>
+            {showReferralBadge && (
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Creator Referral Bonus Active</span>
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Direct Opaque Referral Link */}
+        {/* Direct Share Link */}
         <div className="space-y-2">
-          <label className="text-xs font-semibold text-slate-700">Your Unique Promotion Link</label>
+          <label className="text-xs font-semibold text-slate-700">Direct Game Link</label>
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -102,6 +139,7 @@ export default function SocialShareModal({
               className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none"
             />
             <button
+              type="button"
               onClick={handleCopyLink}
               className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 ${
                 copied
@@ -154,6 +192,7 @@ export default function SocialShareModal({
 
             {/* Discord Format */}
             <button
+              type="button"
               onClick={handleCopyDiscord}
               className={`flex items-center justify-center gap-2 border text-xs font-bold py-2.5 px-3 rounded-xl transition-all ${
                 discordCopied

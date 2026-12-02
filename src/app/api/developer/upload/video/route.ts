@@ -1,7 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
 import fs from 'fs';
-import { requireRole } from '@/lib/security/middleware';
+import { checkRateLimit, requireRole } from '@/lib/security/middleware';
+import { getPublicVideoUploadDir } from '@/lib/runtime-paths';
+
+function hasValidVideoMagicBytes(buffer: Buffer, mimeType: string): boolean {
+  if (buffer.length < 12) return false;
+  if (mimeType === 'video/mp4' || mimeType === 'video/quicktime') {
+    const box = buffer.subarray(4, 8).toString('ascii');
+    return box === 'ftyp' || box === 'moov' || box === 'wide' || box === 'mdat' || box === 'free';
+  }
+  if (mimeType === 'video/webm') {
+    return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+  }
+  if (mimeType === 'video/ogg') {
+    return buffer.subarray(0, 4).toString('ascii') === 'OggS';
+  }
+  return false;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,6 +26,14 @@ export async function POST(req: NextRequest) {
     if (errorResponse) return errorResponse;
     if (!user) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const rate = checkRateLimit(`dev_video_upload:${user.userId}`, 15, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many video upload requests. Please wait a minute.' },
+        { status: 429 }
+      );
     }
 
     const formData = await req.formData();
@@ -24,7 +48,7 @@ export async function POST(req: NextRequest) {
 
     // Validate mime type
     const validTypes = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'];
-    if (!validTypes.includes(file.type) && !file.name.match(/\.(mp4|webm|ogg|mov)$/i)) {
+    if (!validTypes.includes(file.type) || !file.name.match(/\.(mp4|webm|ogg|mov)$/i)) {
       return NextResponse.json(
         {
           success: false,
@@ -43,18 +67,32 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Target upload folder in public directory so Next.js can serve it statically
-    const uploadDir = path.join(process.cwd(), 'public', 'videos', 'uploads');
+    // Target upload folder in public directory locally (or writable temp dir on serverless)
+    const uploadDir = getPublicVideoUploadDir();
     if (!fs.existsSync(uploadDir)) {
       fs.mkdirSync(uploadDir, { recursive: true });
     }
 
-    const ext = path.extname(file.name) || '.mp4';
-    const cleanExt = ext.toLowerCase();
+    const mimeToExt: Record<string, string> = {
+      'video/mp4': '.mp4',
+      'video/webm': '.webm',
+      'video/ogg': '.ogv',
+      'video/quicktime': '.mov',
+    };
+    const cleanExt = mimeToExt[file.type] || '.mp4';
     const fileName = `gameplay_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${cleanExt}`;
     const filePath = path.join(uploadDir, fileName);
 
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (!hasValidVideoMagicBytes(buffer, file.type)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Invalid video file header. File signature does not match MP4, WebM, MOV, or OGG format.',
+        },
+        { status: 400 }
+      );
+    }
     fs.writeFileSync(filePath, buffer);
 
     const videoUrl = `/videos/uploads/${fileName}`;
@@ -66,9 +104,9 @@ export async function POST(req: NextRequest) {
       sizeBytes: file.size,
       message: 'Gameplay video uploaded successfully.',
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: err.message || 'Failed to upload video.' },
+      { success: false, error: 'Failed to upload video.' },
       { status: 500 }
     );
   }

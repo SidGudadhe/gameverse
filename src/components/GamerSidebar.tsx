@@ -18,16 +18,14 @@ import {
   Sparkles,
   Shield,
   X,
-  ExternalLink,
+  Search,
 } from 'lucide-react';
 import { useSidebar } from '@/context/SidebarContext';
-import { useAuth } from '@/context/AuthContext';
 import GameVerseLogo from '@/components/ui/GameVerseLogo';
 
 export default function GamerSidebar() {
-  const pathname = usePathname();
+  const pathname = usePathname() || '/';
   const { isCollapsed, toggleCollapse, isMobileOpen, closeMobile, isPlayerPortal } = useSidebar();
-  const { isAuthenticated, openAuthModal } = useAuth();
 
   // Strictly render on Player website (allows both authenticated users and anonymous guests to browse and play games freely)
   if (!isPlayerPortal) {
@@ -111,7 +109,7 @@ export default function GamerSidebar() {
       >
         {/* Navigation Content (Scrollable) */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-3 scrollbar-thin">
-          {/* Main Pages Navigation Group ("sirf pages vala") */}
+          {/* Primary Navigation Links */}
           <div className="space-y-1">
             {NAV_PAGES.map((item) => {
               const Icon = item.icon;
@@ -261,6 +259,15 @@ export default function GamerSidebar() {
 
             {/* Mobile Navigation List */}
             <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              <form action="/search" method="GET" onSubmit={() => closeMobile()} className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  name="q"
+                  placeholder="Search games..."
+                  className="w-full bg-slate-100 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </form>
               <div className="space-y-1">
                 {NAV_PAGES.map((item) => {
                   const Icon = item.icon;

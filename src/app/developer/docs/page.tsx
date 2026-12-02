@@ -7,7 +7,6 @@ import {
   Code2,
   Package,
   ShieldCheck,
-  IndianRupee,
   Terminal,
   ExternalLink,
   CheckCircle2,
@@ -21,6 +20,7 @@ import {
   Lock,
 } from 'lucide-react';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
+import { useAuth } from '@/context/AuthContext';
 
 interface AgreementStatus {
   agreementVersion: string;
@@ -64,8 +64,8 @@ const UPLOAD_STEPS = [
       'Before uploading builds, accept the binding GameVerse Creator Agreement v2026.1 during studio onboarding and keep your Studio Profile contact identity up to date.',
     bullets: [
       'Requires ACTIVE studio account status linked to your developer session.',
-      'Creators earn 50% (organic traffic) or 70% (studio referral) of Net In-Game Ads revenue.',
-      'Monthly Net-30 payout reconciliation runs through your Developer Payouts ledger.',
+      'Ensure studio handle, contact email, and compliance attestation are up to date.',
+      'All approved builds run inside GameVerse isolated cross-origin sandboxes.',
     ],
   },
   {
@@ -125,11 +125,19 @@ const SDK_EVENTS = [
 ];
 
 export default function DeveloperDocsPage() {
+  const { isAuthenticated, role } = useAuth();
   const [activeTab, setActiveTab] = useState<'unity' | 'godot' | 'phaser' | 'construct' | 'html5'>('unity');
   const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null);
   const [agreement, setAgreement] = useState<AgreementStatus | null>(null);
 
+  const isStudioMember =
+    isAuthenticated && (role === 'DEVELOPER' || role === 'ADMIN' || role === 'SUPER_ADMIN');
+
   useEffect(() => {
+    if (!isStudioMember) {
+      setAgreement(null);
+      return;
+    }
     let active = true;
     const loadAgreementStatus = async () => {
       try {
@@ -141,19 +149,23 @@ export default function DeveloperDocsPage() {
           setAgreement(ag);
         }
       } catch {
-        // Docs page also renders cleanly for visitors before studio login
+        // Non-blocking fallback for docs visitor view
       }
     };
     loadAgreementStatus();
     return () => {
       active = false;
     };
-  }, []);
+  }, [isStudioMember]);
 
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSnippet(id);
-    setTimeout(() => setCopiedSnippet(null), 2000);
+  const copyToClipboard = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedSnippet(id);
+      setTimeout(() => setCopiedSnippet(null), 2000);
+    } catch {
+      setCopiedSnippet(null);
+    }
   };
 
   const sdkProtocolCode = `// GameVerse Client-Side postMessage SDK Integration
@@ -190,12 +202,26 @@ const GV_SDK = {
   requestAd(adType = 'INTERSTITIAL') {
     const format = String(adType || 'INTERSTITIAL').toUpperCase();
     return new Promise((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener('message', handleAdResponse);
+        clearTimeout(timeoutId);
+      };
+      const finish = (rewardEarned) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(rewardEarned);
+      };
       const handleAdResponse = (event) => {
+        if (event.source !== window.parent) return;
         if (event.data?.type === 'GV_AD_COMPLETED') {
-          window.removeEventListener('message', handleAdResponse);
-          resolve(Boolean(event.data.rewardEarned));
+          finish(Boolean(event.data.rewardEarned || event.data.rewardClaimed));
+        } else if (event.data?.type === 'GV_AD_UNAVAILABLE') {
+          finish(false);
         }
       };
+      const timeoutId = setTimeout(() => finish(false), 45000);
       window.addEventListener('message', handleAdResponse);
       window.parent.postMessage({ type: 'GV_REQUEST_AD', format, adType: format }, '*');
     });
@@ -309,11 +335,11 @@ GV_SDK.ready();`;
 
         <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-2">
           <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-            <IndianRupee className="w-5 h-5" />
+            <ShieldCheck className="w-5 h-5" />
           </div>
-          <h3 className="font-bold text-slate-900 text-sm">In-Game Ads Revenue Share</h3>
+          <h3 className="font-bold text-slate-900 text-sm">Sandboxed Asset Delivery</h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Earn 50% organic / 70% studio-referred share strictly from in-game ads, settled automatically via Net-30 ledger reconciliation.
+            Uploaded ZIP builds are scanned automatically and served over isolated origin boundaries with low-latency edge caching.
           </p>
         </div>
       </div>
@@ -378,7 +404,7 @@ GV_SDK.ready();`;
               <span>Universal Client-Side SDK Protocol</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Copy this standard snippet into your game client to support host lifecycle events and in-game ad monetization.
+              Copy this standard snippet into your game client to support host lifecycle events and in-game SDK hooks.
             </p>
           </div>
 
@@ -551,7 +577,7 @@ GV_SDK.ready();`;
                 <span>GameVerse Creator Agreement</span>
               </h2>
               <p className="text-xs text-slate-500">
-                Your binding terms governing game distribution, in-game ad revenue splits, Net-30 settlements, and sandbox compliance.
+                Your binding terms governing game distribution, intellectual property rights, and sandbox compliance.
               </p>
             </div>
             <Link
@@ -574,13 +600,19 @@ GV_SDK.ready();`;
               <div className="text-[11px] font-bold text-slate-400 uppercase font-mono">Account Status</div>
               <div className="text-sm font-bold text-emerald-700 mt-1 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{agreement?.accountStatus || 'ACTIVE'}</span>
+                <span>
+                  {agreement?.accountStatus || (isStudioMember ? 'ACTIVE' : 'Standard Agreement')}
+                </span>
               </div>
             </div>
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
               <div className="text-[11px] font-bold text-slate-400 uppercase font-mono">Accepted Date</div>
               <div className="text-sm font-bold text-slate-900 mt-1">
-                {agreement?.acceptedAt ? new Date(agreement.acceptedAt).toLocaleDateString() : 'Onboarding Complete'}
+                {agreement?.acceptedAt
+                  ? new Date(agreement.acceptedAt).toLocaleDateString()
+                  : isStudioMember
+                  ? 'Onboarding Complete'
+                  : 'Sign in to view studio status'}
               </div>
             </div>
           </div>
@@ -603,14 +635,14 @@ GV_SDK.ready();`;
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-slate-900 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-purple-600" />
-                  1. Creator Distribution & Monetization Agreement
+                  1. Creator Distribution Agreement
                 </span>
                 <Link href="/developer/agreement" className="text-purple-600 hover:underline font-semibold">
                   Read Terms
                 </Link>
               </div>
               <p className="text-slate-600 leading-relaxed">
-                Non-exclusive web hosting license allowing GameVerse to serve your submitted builds to players, pay Net-30 monthly settlements strictly from verified in-game ad impressions (50% organic / 70% referral), and retain a 30-day archive recovery window upon studio deletion.
+                Non-exclusive web hosting license allowing GameVerse to deliver your submitted builds to players over isolated sandbox iframes and retain a 30-day archive recovery window upon studio deletion.
               </p>
             </div>
 
@@ -647,7 +679,7 @@ GV_SDK.ready();`;
             <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-slate-900 flex items-center gap-2">
-                  <IndianRupee className="w-4 h-4 text-emerald-600" />
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   4. Invalid Traffic (IVT) & Privacy Integrity
                 </span>
                 <Link href="/developer/privacy" className="text-emerald-700 hover:underline font-semibold">
@@ -655,7 +687,7 @@ GV_SDK.ready();`;
                 </Link>
               </div>
               <p className="text-slate-600 leading-relaxed">
-                Zero tolerance for scripted bots, forced/hidden ad triggers, or telemetry manipulation. Keeps developer identity, payouts, and agreements isolated exclusively inside GameVerse Studio.
+                Zero tolerance for scripted bots, forced/hidden triggers, or telemetry manipulation. Keeps developer identity and agreements isolated exclusively inside GameVerse Studio.
               </p>
             </div>
           </div>

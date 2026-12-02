@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Code, Lock, Mail, AlertCircle, X } from 'lucide-react';
+import { Lock, Mail, AlertCircle, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
@@ -69,11 +69,6 @@ export default function DeveloperLoginPage() {
     }
   };
 
-  const loadTestAccount = (testEmail: string) => {
-    setEmail(testEmail);
-    setPassword('Password123!');
-  };
-
   return (
     <div className="min-h-[85vh] flex items-center justify-center px-4 py-12 relative bg-[#F8FAFC]">
       {/* Incorrect Credentials Pop-Up Notification */}
@@ -110,7 +105,7 @@ export default function DeveloperLoginPage() {
             Creator Studio Sign In
           </h1>
           <p className="text-xs text-slate-500">
-            Access your developer workspace, submit HTML5/WebGL builds, inspect telemetry and withdraw earnings.
+            Access your developer workspace, submit HTML5/WebGL builds, inspect telemetry, and manage releases.
           </p>
         </div>
 
@@ -146,7 +141,7 @@ export default function DeveloperLoginPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="creator@pixelstudio.com"
+            placeholder="studio@example.com"
             leftIcon={<Mail className="w-4 h-4" />}
           />
 
@@ -174,21 +169,6 @@ export default function DeveloperLoginPage() {
             Sign In to Developer Studio
           </Button>
         </form>
-
-        {/* Quick Test Account */}
-        <div className="pt-3 border-t border-slate-200 space-y-2">
-          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider text-center">
-            One-Click Developer Test Account
-          </div>
-          <button
-            type="button"
-            onClick={() => loadTestAccount('creator@pixelstudio.com')}
-            className="w-full p-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs text-center transition-colors font-medium flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Code className="w-4 h-4" />
-            <span>Load Studio Account (creator@pixelstudio.com)</span>
-          </button>
-        </div>
 
         <div className="text-center text-xs text-slate-500 pt-1">
           New Game Studio or Indie Creator?{' '}

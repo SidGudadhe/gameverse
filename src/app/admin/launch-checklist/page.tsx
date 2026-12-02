@@ -42,15 +42,16 @@ export default function AdminLaunchChecklistPage() {
   const [deploymentChecklist, setDeploymentChecklist] = useState<ProductionDeploymentChecklistReport | null>(null);
   const [drRunning, setDrRunning] = useState(false);
   const [drResult, setDrResult] = useState<any>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchChecklist = async () => {
     setLoading(true);
     setActionMessage(null);
+    setLoadError(null);
     try {
-      // In development or admin session, Bearer token can be passed if stored or handled by cookie/server
       const res = await fetch('/api/admin/launch-sign-off', { credentials: 'include' });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
         setReport(data.evaluation);
         if (data.certificate) {
           setCertificate(data.certificate);
@@ -59,15 +60,10 @@ export default function AdminLaunchChecklistPage() {
           setDeploymentChecklist(data.deploymentChecklist);
         }
       } else {
-        // Fallback for demo / preview if unauthenticated or testing locally
-        const testRes = await fetch('/api/health');
-        if (testRes.ok) {
-          const healthData = await testRes.json();
-          // Synthesize display state if previewing without admin session
-        }
+        setLoadError(data?.error || 'Unable to load launch readiness status.');
       }
-    } catch (err: any) {
-      console.error('Failed to load launch checklist:', err);
+    } catch {
+      setLoadError('Network error while loading launch readiness checklist.');
     } finally {
       setLoading(false);
     }
@@ -95,8 +91,8 @@ export default function AdminLaunchChecklistPage() {
       } else {
         setActionMessage(data.error || 'Disaster recovery drill failed.');
       }
-    } catch (err: any) {
-      setActionMessage(`DR Drill Network Error: ${err.message}`);
+    } catch {
+      setActionMessage('Network error executing disaster recovery drill.');
     } finally {
       setDrRunning(false);
     }
@@ -119,17 +115,20 @@ export default function AdminLaunchChecklistPage() {
       } else {
         setActionMessage(data.error || 'Failed to authorize launch.');
       }
-    } catch (err: any) {
-      setActionMessage(`Sign-off network error: ${err.message}`);
+    } catch {
+      setActionMessage('Network error while authorizing production launch.');
     } finally {
       setAuthorizing(false);
     }
   };
 
   const copySeal = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSeal(true);
-    setTimeout(() => setCopiedSeal(false), 2000);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedSeal(true);
+        setTimeout(() => setCopiedSeal(false), 2000);
+      }).catch(() => {});
+    }
   };
 
   const getGateIcon = (id: string) => {
@@ -169,14 +168,14 @@ export default function AdminLaunchChecklistPage() {
             <span className="text-slate-300">/</span>
             <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1">
               <Rocket className="w-3 h-3" />
-              Pre-Flight Gate
+              Release Readiness
             </span>
           </div>
           <h1 className="font-heading font-black text-2xl sm:text-3xl text-slate-900">
-            Production Launch Readiness & Sign-Off Hub
+            Production Launch Readiness & Sign-Off
           </h1>
           <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-            Strict pre-flight verification across all 7 operational security, compliance, architecture, and revenue gates.
+            Automated checks for platform security, compliance, architecture, and payments.
           </p>
         </div>
 
@@ -198,6 +197,13 @@ export default function AdminLaunchChecklistPage() {
           </Link>
         </div>
       </div>
+
+      {loadError && (
+        <div className="p-4 rounded-xl border bg-rose-50 border-rose-200 text-rose-800 text-sm flex items-center gap-3">
+          <XCircle className="w-5 h-5 flex-shrink-0 text-rose-600" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {actionMessage && (
         <div
@@ -229,8 +235,8 @@ export default function AdminLaunchChecklistPage() {
             </h2>
             <p className="text-slate-600 text-sm max-w-2xl leading-relaxed">
               {report?.passed
-                ? 'All 7 pre-flight architectural, security, compliance, ledger, and CDN gates have successfully passed automated validation. GameVerse is primed for global public release.'
-                : 'Evaluating platform subsystems. Each operational gate must pass 100% before production release authorization can be executed.'}
+                ? 'All platform security, compliance, architecture, and storage checks passed.'
+                : 'Evaluating platform checks. All checks must pass before production sign-off.'}
             </p>
           </div>
 
@@ -377,12 +383,12 @@ export default function AdminLaunchChecklistPage() {
         </div>
       </div>
 
-      {/* Phase 8: Production Deployment & Disaster Recovery Status */}
+      {/* Production Deployment & Backup Recovery Status */}
       <div className="space-y-4">
         <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-          <span>Phase 8: Production Deployment & Disaster Recovery Status</span>
+          <span>Production Deployment & Backup Recovery Status</span>
           <span className="text-xs text-slate-500 font-normal">
-            (R2 Binding & Catastrophe Drill Verification)
+            (Cloud Storage & Backup Verification)
           </span>
         </h3>
 
@@ -395,15 +401,24 @@ export default function AdminLaunchChecklistPage() {
                   <HardDrive className="w-5 h-5 text-indigo-500" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-slate-900 text-sm">Cloudflare R2 Storage Binding</h4>
-                  <p className="text-slate-500 text-xs mt-0.5">S3-compatible object storage with SHA-256 probe verification</p>
+                  <h4 className="font-bold text-slate-900 text-sm">Cloudflare R2 Storage</h4>
+                  <p className="text-slate-500 text-xs mt-0.5">Object storage with integrity probe verification</p>
                 </div>
               </div>
 
-              <Badge variant="success" className="flex items-center gap-1">
+              <Badge
+                variant={!deploymentChecklist ? 'warning' : deploymentChecklist.r2Binding.bound ? 'success' : 'danger'}
+                className="flex items-center gap-1"
+              >
                 <CheckCircle2 className="w-3 h-3" />
                 <span>
-                  {deploymentChecklist?.r2Binding.emulatorUsed ? 'EMULATOR BOUND' : 'R2 BOUND'}
+                  {!deploymentChecklist
+                    ? 'PENDING'
+                    : !deploymentChecklist.r2Binding.bound
+                    ? 'DISCONNECTED'
+                    : deploymentChecklist.r2Binding.emulatorUsed
+                    ? 'LOCAL TEST MODE'
+                    : 'CONNECTED'}
                 </span>
               </Badge>
             </div>
@@ -411,23 +426,25 @@ export default function AdminLaunchChecklistPage() {
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-[11px] font-mono text-slate-700 space-y-1">
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Provider:</span>
-                <span className="text-slate-800 font-medium">{deploymentChecklist?.r2Binding.provider || 'cloudflare_r2'}</span>
+                <span className="text-slate-800 font-medium">{deploymentChecklist?.r2Binding.provider || 'Pending'}</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Target Bucket:</span>
-                <span className="text-slate-800 font-medium">{deploymentChecklist?.r2Binding.bucket || 'gameverse-games'}</span>
+                <span className="text-slate-800 font-medium">{deploymentChecklist?.r2Binding.bucket || 'Pending'}</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Endpoint:</span>
-                <span className="text-slate-800 font-medium truncate max-w-[200px]">{deploymentChecklist?.r2Binding.endpoint || 'http://127.0.0.1:R2_EMULATOR'}</span>
+                <span className="text-slate-800 font-medium truncate max-w-[200px]">{deploymentChecklist?.r2Binding.emulatorUsed ? 'Local Test Storage' : (deploymentChecklist?.r2Binding.endpoint || 'Not checked')}</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">SHA-256 Probe:</span>
-                <span className="text-emerald-700 font-medium font-mono">MATCHED & VERIFIED</span>
+                <span className={deploymentChecklist?.r2Binding.sha256Match ? 'text-emerald-700 font-medium font-mono' : 'text-rose-700 font-medium font-mono'}>
+                  {!deploymentChecklist ? 'PENDING' : deploymentChecklist.r2Binding.sha256Match ? 'VERIFIED' : 'FAILED'}
+                </span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Probe Latency:</span>
-                <span className="text-slate-800 font-medium">{deploymentChecklist?.r2Binding.latencyMs ?? 15}ms</span>
+                <span className="text-slate-800 font-medium">{deploymentChecklist ? `${deploymentChecklist.r2Binding.latencyMs}ms` : '—'}</span>
               </div>
             </div>
           </div>
@@ -440,25 +457,27 @@ export default function AdminLaunchChecklistPage() {
                   <Database className="w-5 h-5 text-emerald-500" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-slate-900 text-sm">Disaster Recovery & Snapshots</h4>
-                  <p className="text-slate-500 text-xs mt-0.5">Automated state backup, PITR restore & RTO/RPO tracking</p>
+                  <h4 className="font-bold text-slate-900 text-sm">Backup & Disaster Recovery</h4>
+                  <p className="text-slate-500 text-xs mt-0.5">Automated state backups & restore speed check</p>
                 </div>
               </div>
 
               <Badge variant={drResult?.success ? 'success' : 'cyan'} className="flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" />
-                <span>{drResult?.success ? 'DRILL PASSED' : 'DR STANDBY'}</span>
+                <span>{drResult?.success ? 'DRILL PASSED' : 'STANDBY'}</span>
               </Badge>
             </div>
 
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-[11px] font-mono text-slate-700 space-y-1 mb-3">
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Snapshot Archive:</span>
-                <span className="text-slate-800 font-medium">{deploymentChecklist?.disasterRecovery.snapshotCount || 1} available (.data/backups)</span>
+                <span className="text-slate-800 font-medium">{deploymentChecklist ? `${deploymentChecklist.disasterRecovery.snapshotCount} available` : '—'}</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Audit Trail Chain:</span>
-                <span className="text-emerald-700 font-medium">UNBROKEN (TAMPER-EVIDENT)</span>
+                <span className={deploymentChecklist?.disasterRecovery.auditChainValid ? 'text-emerald-700 font-medium' : 'text-rose-700 font-medium'}>
+                  {!deploymentChecklist ? 'PENDING' : deploymentChecklist.disasterRecovery.auditChainValid ? 'VERIFIED' : 'INVALID'}
+                </span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Measured RTO:</span>
@@ -466,7 +485,7 @@ export default function AdminLaunchChecklistPage() {
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-slate-400">Measured RPO:</span>
-                <span className="text-slate-800 font-medium">{drResult ? '0 records lost (RPO 0s)' : 'Zero Data Loss'}</span>
+                <span className="text-slate-800 font-medium">{drResult ? '0 records lost (0s)' : 'Zero Data Loss'}</span>
               </div>
             </div>
 
@@ -478,7 +497,7 @@ export default function AdminLaunchChecklistPage() {
               leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${drRunning ? 'animate-spin' : ''}`} />}
               className="w-full text-xs font-semibold"
             >
-              {drRunning ? 'Simulating Catastrophe & Restoring...' : 'Execute DR Restore Drill'}
+              {drRunning ? 'Running Backup Restore Drill...' : 'Execute Backup Restore Drill'}
             </Button>
           </div>
         </div>

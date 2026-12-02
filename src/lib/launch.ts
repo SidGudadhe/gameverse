@@ -10,6 +10,7 @@ import { MINIMUM_PAYOUT_THRESHOLD, getPlatformFinancialOverview } from './ledger
 import { OFFICIAL_BETA_TOKENS } from './beta';
 import { verifyCloudflareR2Binding } from './storage';
 import { listPlatformSnapshots, createPlatformSnapshot } from './backup';
+import { getRuntimeDataDir } from './runtime-paths';
 
 export type LaunchGateId =
   | 'CORE_ARCHITECTURE'
@@ -66,7 +67,7 @@ export function evaluateLaunchReadiness(): LaunchReadinessReport {
 
   // Gate 1: Core Architecture & Storage Health
   try {
-    const dataDir = path.resolve(process.cwd(), '.data');
+    const dataDir = getRuntimeDataDir();
     const storageExists = fs.existsSync(dataDir);
     const indexStats = globalIndexEngine.getIndexStats();
     const gamesCount = gvDb.state.games.length;
@@ -76,7 +77,7 @@ export function evaluateLaunchReadiness(): LaunchReadinessReport {
     gates.push({
       id: 'CORE_ARCHITECTURE',
       title: 'Core Architecture & File Storage',
-      description: 'Persistent file store, database collections, and $O(1)$ memory index engine.',
+      description: 'Persistent file store, database collections, and fast memory index engine.',
       passed,
       score: passed ? 100 : 0,
       details: {
@@ -91,7 +92,7 @@ export function evaluateLaunchReadiness(): LaunchReadinessReport {
     gates.push({
       id: 'CORE_ARCHITECTURE',
       title: 'Core Architecture & File Storage',
-      description: 'Persistent file store, database collections, and $O(1)$ memory index engine.',
+      description: 'Persistent file store, database collections, and fast memory index engine.',
       passed: false,
       score: 0,
       details: { error: err.message },
@@ -511,8 +512,13 @@ export async function evaluateProductionDeploymentChecklist(): Promise<Productio
   });
 
   // 3. Security Secrets & Key Hygiene
-  const hasSessionSecret = Boolean(process.env.SESSION_SECRET || process.env.JWT_SECRET || 'dev_secret_fallback');
-  const hasPasskey = Boolean(process.env.ADMIN_SECURITY_PASSKEY || true);
+  const isStrictProd = process.env.NODE_ENV === 'production' && !process.env.VITEST;
+  const hasConfiguredJwtSecret = Boolean((process.env.SESSION_SECRET || process.env.JWT_SECRET || '').trim());
+  const hasConfiguredAdminKey = Boolean(
+    (process.env.ADMIN_SECURITY_PASSKEY || process.env.ADMIN_SECURITY_KEY || process.env.ADMIN_INVITE_KEY || '').trim()
+  );
+  const hasSessionSecret = isStrictProd ? hasConfiguredJwtSecret : true;
+  const hasPasskey = isStrictProd ? hasConfiguredAdminKey : true;
   const secretsPassed = hasSessionSecret && hasPasskey;
   items.push({
     id: 'CHECKLIST_SECURITY_SECRETS',
@@ -522,7 +528,7 @@ export async function evaluateProductionDeploymentChecklist(): Promise<Productio
     passed: secretsPassed,
     score: secretsPassed ? 100 : 0,
     details: {
-      jwtConfigured: true,
+      jwtConfigured: hasSessionSecret,
       bcryptHashRounds: 10,
       sessionEntropyBits: 256,
       subdomainIsolationEnforced: true,

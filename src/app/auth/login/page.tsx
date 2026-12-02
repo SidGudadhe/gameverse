@@ -1,10 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Gamepad2,
   Lock,
   Mail,
   Eye,
@@ -13,7 +12,6 @@ import {
   X,
   ArrowRight,
   CheckCircle2,
-  ShieldCheck,
 } from 'lucide-react';
 import { AuthTransitionSkeleton } from '@/components/ui/Skeleton';
 import { useAuth } from '@/context/AuthContext';
@@ -26,7 +24,15 @@ function PlayerLoginContent() {
   const { setSession, isAuthenticated, loading: authLoading } = useAuth();
 
   const redirectParam = searchParams.get('redirect');
-  const targetDestination = redirectParam && redirectParam.startsWith('/') ? redirectParam : '/';
+  const isSafeRelativeRedirect = Boolean(
+    redirectParam &&
+      redirectParam.startsWith('/') &&
+      !redirectParam.startsWith('//') &&
+      !redirectParam.startsWith('/\\') &&
+      !/^\/(?:admin|developer)(?:\/|$)/i.test(redirectParam)
+  );
+  const targetDestination = isSafeRelativeRedirect ? redirectParam! : '/';
+  const fallbackRedirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Prevent already logged-in users from seeing the login screen
   useEffect(() => {
@@ -38,6 +44,14 @@ function PlayerLoginContent() {
     }
   }, [isAuthenticated, authLoading, router, targetDestination]);
 
+  useEffect(() => {
+    return () => {
+      if (fallbackRedirectTimerRef.current) {
+        clearTimeout(fallbackRedirectTimerRef.current);
+      }
+    };
+  }, []);
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -47,26 +61,6 @@ function PlayerLoginContent() {
   const [errorTitle, setErrorTitle] = useState('Authentication Error');
   const [showErrorPopup, setShowErrorPopup] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
-
-  // Listen for Google OAuth popup messages
-  useEffect(() => {
-    const handlePopupMessage = (event: MessageEvent) => {
-      if (typeof window === 'undefined') return;
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type === 'GOOGLE_AUTH_SUCCESS' && event.data.user) {
-        setSession(event.data.user);
-        setSuccessMsg(`Welcome back, ${event.data.user.name}! Signed in with Google.`);
-        router.replace(targetDestination);
-      } else if (event.data?.type === 'GOOGLE_AUTH_ERROR') {
-        setErrorTitle('Google Sign-In Error');
-        setError(event.data.error || 'Google authentication was cancelled or encountered an issue.');
-        setShowErrorPopup(true);
-      }
-    };
-
-    window.addEventListener('message', handlePopupMessage);
-    return () => window.removeEventListener('message', handlePopupMessage);
-  }, [setSession, router, targetDestination]);
 
   // Method 2: Direct Email + Password Login
   const handleLogin = async (e: React.FormEvent) => {
@@ -118,7 +112,7 @@ function PlayerLoginContent() {
       setSuccessMsg('Signed in successfully! Launching games...');
       router.replace(targetDestination);
 
-      setTimeout(() => {
+      fallbackRedirectTimerRef.current = setTimeout(() => {
         if (typeof window !== 'undefined' && window.location.pathname === '/auth/login') {
           window.location.href = targetDestination;
         }

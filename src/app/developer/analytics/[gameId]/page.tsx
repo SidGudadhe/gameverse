@@ -26,18 +26,24 @@ export default function GameAnalyticsDeepDivePage({
   const { gameId } = params;
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadGameData() {
       setLoading(true);
+      setError(null);
       try {
-        const res = await fetch(`/api/developer/analytics?gameId=${gameId}&timeframe=all`);
-        if (res.ok) {
-          const json = await res.json();
+        const res = await fetch(`/api/developer/analytics?gameId=${encodeURIComponent(gameId)}&timeframe=all`);
+        const json = await res.json().catch(() => null);
+        if (!res.ok) {
+          setError(json?.error || 'Unable to load analytics for this game.');
+          setData(null);
+        } else {
           setData(json);
         }
-      } catch (err) {
-        console.error('Failed to load game analytics:', err);
+      } catch {
+        setError('Network error while loading game analytics.');
+        setData(null);
       } finally {
         setLoading(false);
       }
@@ -57,9 +63,9 @@ export default function GameAnalyticsDeepDivePage({
     avgSessionSeconds: 0,
   };
   const devices = data?.devices || {
-    desktopPct: 70,
-    mobilePct: 25,
-    tabletPct: 5,
+    desktopPct: 0,
+    mobilePct: 0,
+    tabletPct: 0,
     desktop: 0,
     mobile: 0,
     tablet: 0,
@@ -79,6 +85,12 @@ export default function GameAnalyticsDeepDivePage({
         </Link>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {error}
+        </div>
+      )}
+
       {/* Game Header Card */}
       <div className="relative rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-5">
@@ -86,6 +98,9 @@ export default function GameAnalyticsDeepDivePage({
             <img
               src={targetGame.thumbnailUrl}
               alt={targetGame.title}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+              }}
               className="w-20 h-20 rounded-2xl object-cover border border-slate-200 shadow-sm"
             />
           )}
@@ -233,7 +248,7 @@ export default function GameAnalyticsDeepDivePage({
 
           {acquisition.referralTokens.length === 0 ? (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-500 text-xs">
-              No referral tokens tracked yet for this game. Copy the referral link from the public game page to start earning referral revenue bonuses.
+              No referral tokens tracked yet for this game. Copy the share link from the public game page to track player acquisition traffic.
             </div>
           ) : (
             <div className="space-y-3">

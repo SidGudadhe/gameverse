@@ -227,19 +227,19 @@ describe('Same-Email Multi-Role Separation & Zero Cross-Portal Redirects', () =>
     expect(data.user.role).toBe('DEVELOPER');
   });
 
-  it('7. should never cross-redirect from developer portal to player site', () => {
+  it('7. should never cross-redirect from developer portal to player site', async () => {
     // Public developer routes should never redirect to /
     const homeDevReq = new NextRequest('http://localhost:3000/developer');
-    const homeDevRes = middleware(homeDevReq);
+    const homeDevRes = await middleware(homeDevReq);
     expect(homeDevRes.status).toBe(200);
 
     const docsDevReq = new NextRequest('http://localhost:3000/developer/docs');
-    const docsDevRes = middleware(docsDevReq);
+    const docsDevRes = await middleware(docsDevReq);
     expect(docsDevRes.status).toBe(200);
 
     // Unauthenticated developer sub-page routes redirect to developer login, NEVER to /
     const gamesReq = new NextRequest('http://localhost:3000/developer/games');
-    const gamesRes = middleware(gamesReq);
+    const gamesRes = await middleware(gamesReq);
     expect(gamesRes.status).toBe(307);
     const location = gamesRes.headers.get('location');
     expect(location).toContain('/developer/auth/login');

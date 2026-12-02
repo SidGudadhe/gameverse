@@ -12,26 +12,32 @@ export default function DeveloperForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [resetToken, setResetToken] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg('');
 
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, portal: 'DEVELOPER' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setLoading(false);
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Could not process recovery request.');
+        return;
+      }
       setSubmitted(true);
       if (data.resetToken) {
         setResetToken(data.resetToken);
       }
     } catch {
       setLoading(false);
-      setSubmitted(true);
+      setErrorMsg('Network error. Please try again.');
     }
   };
 
@@ -102,6 +108,12 @@ export default function DeveloperForgotPasswordPage() {
               placeholder="studio@developer.com"
               leftIcon={<Mail className="w-4 h-4" />}
             />
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {errorMsg}
+              </div>
+            )}
 
             <Button
               type="submit"

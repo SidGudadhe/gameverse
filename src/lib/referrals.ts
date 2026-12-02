@@ -21,10 +21,15 @@ export function validateReferralAttribution(params: {
   playerId?: string;
   ipHash?: string;
 }): { isValid: boolean; reason?: string; bonusPercent: number } {
-  const { referralToken, creatorId, playerId } = params;
+  const { referralToken, creatorId, playerId, ipHash } = params;
 
-  if (!referralToken || !referralToken.startsWith('cr_')) {
+  if (!referralToken || !referralToken.startsWith('cr_') || referralToken.length > 64) {
     return { isValid: false, reason: 'Invalid or missing referral token format', bonusPercent: 0 };
+  }
+
+  // Reject malformed ipHash when provided
+  if (ipHash !== undefined && typeof ipHash !== 'string') {
+    return { isValid: false, reason: 'Invalid IP attribution hash', bonusPercent: 0 };
   }
 
   // 1. Anti-Fraud: Self-Referral Prevention
@@ -70,8 +75,10 @@ export function generateSocialShareLinks(
   referralToken?: string,
   baseUrl = 'https://gameverse.com'
 ) {
+  const safeBase = /^https?:\/\//i.test(baseUrl) ? baseUrl.replace(/\/+$/, '') : 'https://gameverse.com';
+  const safeSlug = encodeURIComponent(gameSlug.trim());
   const referralParam = referralToken ? `?ref=${encodeURIComponent(referralToken)}` : '';
-  const fullUrl = `${baseUrl}/game/${gameSlug}${referralParam}`;
+  const fullUrl = `${safeBase}/game/${safeSlug}${referralParam}`;
   const shareText = `Play ${gameTitle} instantly in your browser on GameVerse! Zero downloads, instant 60 FPS gameplay:`;
 
   return {

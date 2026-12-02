@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/security/middleware';
+import { sanitizeSafeUrl } from '@/lib/security';
+import { sanitizePlainText } from '@/lib/community';
 import { gvDb } from '@/lib/database';
 
 export const dynamic = 'force-dynamic';
@@ -81,18 +83,51 @@ export async function PUT(req: NextRequest) {
   if (errorResponse) return errorResponse;
 
   try {
-    const body = await req.json();
-    const { studioName, website, bio, portfolioUrl, displayName, username } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { studioName, website, bio, portfolioUrl, displayName, username } = body as Record<string, any>;
 
-    const trimmedStudio = studioName !== undefined ? studioName.trim() : undefined;
-    const trimmedDisplay = displayName !== undefined ? displayName.trim() : undefined;
-    const trimmedWeb = website !== undefined ? website.trim() : undefined;
-    const trimmedPort = portfolioUrl !== undefined ? portfolioUrl.trim() : undefined;
-    const trimmedBio = bio !== undefined ? bio.trim() : undefined;
-    const trimmedUser = username !== undefined ? username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '') : undefined;
+    const trimmedStudio = studioName !== undefined ? sanitizePlainText(studioName, 80) : undefined;
+    const trimmedDisplay = displayName !== undefined ? sanitizePlainText(displayName, 80) : undefined;
+    const trimmedBio = bio !== undefined ? sanitizePlainText(bio, 1000) : undefined;
+    const trimmedUser =
+      typeof username === 'string'
+        ? username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24)
+        : undefined;
+
+    if (studioName !== undefined && trimmedStudio !== undefined && trimmedStudio.length > 0 && trimmedStudio.length < 2) {
+      return NextResponse.json(
+        { success: false, error: 'Studio name must be at least 2 characters.' },
+        { status: 400 }
+      );
+    }
+
+    const trimmedWeb = website !== undefined ? sanitizeSafeUrl(website, { allowRelative: false }) : '';
+    if (trimmedWeb === null) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid website URL. Use an http:// or https:// URL.' },
+        { status: 400 }
+      );
+    }
+
+    const trimmedPort = portfolioUrl !== undefined ? sanitizeSafeUrl(portfolioUrl, { allowRelative: false }) : '';
+    if (trimmedPort === null) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid portfolio URL. Use an http:// or https:// URL.' },
+        { status: 400 }
+      );
+    }
 
     // Validate username uniqueness if changed
     if (trimmedUser) {
+      if (trimmedUser.length < 3) {
+        return NextResponse.json(
+          { success: false, error: 'Studio username must be at least 3 alphanumeric characters.' },
+          { status: 400 }
+        );
+      }
       const isAvailable = gvDb.isUsernameAvailable(trimmedUser, user!.userId);
       if (!isAvailable) {
         return NextResponse.json(
@@ -106,9 +141,9 @@ export async function PUT(req: NextRequest) {
       ...(trimmedStudio ? { studioName: trimmedStudio } : {}),
       ...(trimmedDisplay ? { displayName: trimmedDisplay } : {}),
       ...(trimmedUser ? { username: trimmedUser } : {}),
-      website: trimmedWeb || '',
-      portfolioUrl: trimmedPort || '',
-      bio: trimmedBio || '',
+      ...(website !== undefined ? { website: trimmedWeb } : {}),
+      ...(portfolioUrl !== undefined ? { portfolioUrl: trimmedPort } : {}),
+      ...(bio !== undefined ? { bio: trimmedBio || '' } : {}),
     });
 
     // Also keep User.name in sync
@@ -134,7 +169,7 @@ export async function PUT(req: NextRequest) {
       profile: updated,
       data: updated,
     });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: 'Failed to update studio profile.' }, { status: 500 });
   }
 }

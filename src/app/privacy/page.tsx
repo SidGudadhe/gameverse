@@ -1,39 +1,50 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useAuth } from '@/context/AuthContext';
 import {
   Shield,
   Download,
   Trash2,
-  Lock,
   FileText,
   AlertTriangle,
   CheckCircle2,
-  ExternalLink,
-  ChevronRight,
   Database,
-  EyeOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
 export default function PrivacyPolicyPage() {
+  const pathname = usePathname() || '/';
+  const { role, logout } = useAuth();
   const [downloading, setDownloading] = useState(false);
   const [erasureModal, setErasureModal] = useState(false);
   const [erasureConfirmText, setErasureConfirmText] = useState('');
   const [erasureLoading, setErasureLoading] = useState(false);
   const [erasureStatus, setErasureStatus] = useState<{ success: boolean; message: string } | null>(null);
+  const [privacyNotice, setPrivacyNotice] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+
+  const activePortal =
+    pathname.startsWith('/developer') || role === 'DEVELOPER'
+      ? 'DEVELOPER'
+      : pathname.startsWith('/admin') || role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'MODERATOR' || role === 'FINANCE'
+      ? 'ADMIN'
+      : 'PLAYER';
 
   const handleExportData = async () => {
     setDownloading(true);
+    setPrivacyNotice(null);
     try {
-      const res = await fetch('/api/user/privacy/export');
+      const res = await fetch(`/api/user/privacy/export?portal=${encodeURIComponent(activePortal)}`);
       if (res.status === 401) {
-        alert('Please log in first to export your personal data archive.');
+        setPrivacyNotice({
+          type: 'error',
+          message: 'Please sign in first to export your personal data archive.',
+        });
         return;
       }
       if (!res.ok) {
-        const error = await res.json();
+        const error = await res.json().catch(() => ({}));
         throw new Error(error.error || 'Failed to export data');
       }
 
@@ -46,8 +57,15 @@ export default function PrivacyPolicyPage() {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
+      setPrivacyNotice({
+        type: 'success',
+        message: 'Your personal data archive download has started.',
+      });
     } catch (err: any) {
-      alert(`Export failed: ${err.message}`);
+      setPrivacyNotice({
+        type: 'error',
+        message: `Export failed: ${err?.message || 'Unable to export data right now.'}`,
+      });
     } finally {
       setDownloading(false);
     }
@@ -56,20 +74,23 @@ export default function PrivacyPolicyPage() {
   const handleErasureSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (erasureConfirmText !== 'DELETE') {
-      alert('Please type "DELETE" to confirm.');
+      setErasureStatus({
+        success: false,
+        message: 'Please type "DELETE" in all caps to confirm permanent erasure.',
+      });
       return;
     }
 
     setErasureLoading(true);
     setErasureStatus(null);
     try {
-      const res = await fetch('/api/user/privacy/erasure', {
+      const res = await fetch(`/api/user/privacy/erasure?portal=${encodeURIComponent(activePortal)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirmation: 'DELETE' }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Erasure request failed');
       }
@@ -79,14 +100,21 @@ export default function PrivacyPolicyPage() {
         message: data.message || 'Your account data has been successfully anonymized and erased.',
       });
 
-      // Redirect to home after 3 seconds
+      try {
+        localStorage.removeItem('gameverse_user');
+        localStorage.removeItem('gameverse_developer_user');
+        localStorage.removeItem('gameverse_admin_user');
+      } catch {}
+      await logout().catch(() => {});
+
+      // Redirect to home after 2 seconds
       setTimeout(() => {
         window.location.href = '/';
-      }, 3000);
+      }, 2000);
     } catch (err: any) {
       setErasureStatus({
         success: false,
-        message: err.message,
+        message: err?.message || 'Erasure request failed.',
       });
     } finally {
       setErasureLoading(false);
@@ -136,13 +164,36 @@ export default function PrivacyPolicyPage() {
             <Button
               variant="danger"
               size="sm"
-              onClick={() => setErasureModal(true)}
+              onClick={() => {
+                setPrivacyNotice(null);
+                setErasureStatus(null);
+                setErasureConfirmText('');
+                setErasureModal(true);
+              }}
               leftIcon={<Trash2 className="w-4 h-4" />}
             >
               Delete My Account
             </Button>
           </div>
         </div>
+
+        {privacyNotice && (
+          <div
+            role={privacyNotice.type === 'error' ? 'alert' : 'status'}
+            className={`p-3.5 rounded-2xl text-xs flex items-center gap-2 ${
+              privacyNotice.type === 'error'
+                ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+            }`}
+          >
+            {privacyNotice.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{privacyNotice.message}</span>
+          </div>
+        )}
       </div>
 
       {/* Main Privacy Policy Sections */}
@@ -171,7 +222,7 @@ export default function PrivacyPolicyPage() {
           <p>We process only minimal, necessary information categorized as follows:</p>
           <ul className="list-disc list-inside space-y-2 text-slate-700 pl-2">
             <li>
-              <strong className="text-slate-900">Account Information:</strong> When you register as a player or creator, we collect your email address, chosen player handle/username, avatar preference, and hashed password credentials.
+              <strong className="text-slate-900">Account Information:</strong> When you register on GameVerse, we collect your email address, chosen player handle/username, avatar preference, and hashed password credentials.
             </li>
             <li>
               <strong className="text-slate-900">Gameplay & Telemetry:</strong> While playing games, our client dispatches 15-second active play heartbeats to measure session duration and popular titles. Heartbeats are suspended whenever the browser tab is hidden or paused.
@@ -220,7 +271,7 @@ export default function PrivacyPolicyPage() {
             </div>
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="font-bold text-slate-900 text-xs block">Right to Rectification</span>
-              <span className="text-xs text-slate-600">Update your gamer profile, studio details, or bio at any time from your settings.</span>
+              <span className="text-xs text-slate-600">Update your gamer profile, username, or preferences at any time from your settings.</span>
             </div>
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="font-bold text-slate-900 text-xs block">Right to Revoke Consent</span>

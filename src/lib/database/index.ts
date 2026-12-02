@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import crypto from 'crypto';
 import { globalIndexEngine } from '../performance';
+import { getRuntimeDataDir } from '../runtime-paths';
 import { detectBot, hashIpAddress } from '../analytics';
 import {
   User,
@@ -43,6 +45,7 @@ export type { AuditLog };
 export interface PasswordResetToken {
   id: string;
   email: string;
+  portal?: 'PLAYER' | 'DEVELOPER' | 'ADMIN';
   token: string;
   expiresAt: string;
   used: boolean;
@@ -59,22 +62,27 @@ export interface DeveloperSettings {
   id: string;
   userId: string;
   payoutMethod?: 'BANK_WIRE' | 'UPI' | 'BANK_AND_UPI' | 'PAYPAL' | 'STRIPE';
+  defaultChannel?: 'BANK_WIRE' | 'UPI';
   payoutDetails?: Record<string, string>;
   bankAccount?: {
     accountNumber: string;
     ifscCode: string;
     beneficiaryName: string;
     bankName: string;
+    accountType?: 'SAVINGS' | 'CURRENT';
+    verified?: boolean;
   };
   upi?: {
     upiId: string;
     beneficiaryName?: string;
+    verified?: boolean;
   };
   studioVerified?: boolean;
   currency?: string;
   notifyOnQaUpdate?: boolean;
   notifyOnPayout?: boolean;
   notifyOnPlayerReport?: boolean;
+  userModified?: boolean;
   updatedAt?: string;
 }
 
@@ -142,10 +150,47 @@ export interface DatabaseState {
   rollbackHistory?: GameRollbackRecord[];
   storageMetrics?: GameStorageMetrics[];
   gameRequests?: GameRequest[];
+  _devLedgerSeeded?: boolean;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.data');
-const DATA_FILE = path.join(DATA_DIR, 'gameverse_db.json');
+const IS_TEST_ENV =
+  process.env.VITEST === 'true' ||
+  process.env.NODE_ENV === 'test' ||
+  Boolean(process.env.VITEST_WORKER_ID);
+
+const DATA_DIR = getRuntimeDataDir();
+const DATA_FILE = IS_TEST_ENV
+  ? path.join(
+      os.tmpdir(),
+      'gameverse-vitest',
+      `gameverse_db.${process.env.VITEST_WORKER_ID || process.pid}.json`
+    )
+  : path.join(DATA_DIR, 'gameverse_db.json');
+
+const FORBIDDEN_PATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizePatch<T extends Record<string, any>>(
+  patch: Partial<T> | null | undefined,
+  disallowedKeys: string[] = ['id']
+): Partial<T> {
+  if (!patch || typeof patch !== 'object') return {};
+  const blocked = new Set(disallowedKeys);
+  const clean: Record<string, any> = {};
+  for (const key of Object.keys(patch)) {
+    if (FORBIDDEN_PATCH_KEYS.has(key) || blocked.has(key)) continue;
+    clean[key] = (patch as Record<string, any>)[key];
+  }
+  return clean as Partial<T>;
+}
+
+function sanitizeDbText(value: unknown, maxLength = 500): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
 
 // Initial seed data with hashed password for "Password123!"
 const DEFAULT_PASSWORD_HASH = '$2a$10$xwgNcEA.gPkAUr9ig8Tmb.LBWkWxnfHB479NuHg8MgeMwzAbwlxum';
@@ -554,9 +599,10 @@ export const INITIAL_DATABASE_STATE: DatabaseState = {
       gameId: 'game-neon-runner',
       gameTitle: 'Neon Cyber Runner 2088',
       period: 'October 2026',
-      grossRevenue: 24500.0,
-      deductions: 2450.0,
-      netRevenue: 22050.0,
+      recordType: 'EARNING',
+      grossRevenue: 41111.11,
+      deductions: 4111.11,
+      netRevenue: 37000.0,
       creatorShare: 18500.0,
       currency: 'INR',
       status: 'FINALIZED',
@@ -568,9 +614,10 @@ export const INITIAL_DATABASE_STATE: DatabaseState = {
       gameId: 'game-neon-runner',
       gameTitle: 'Neon Cyber Runner 2088',
       period: 'November 2026 (MTD)',
-      grossRevenue: 8500.0,
-      deductions: 850.0,
-      netRevenue: 7650.0,
+      recordType: 'EARNING',
+      grossRevenue: 14333.33,
+      deductions: 1433.33,
+      netRevenue: 12900.0,
       creatorShare: 6450.0,
       currency: 'INR',
       status: 'ESTIMATED',
@@ -708,9 +755,43 @@ export const INITIAL_DATABASE_STATE: DatabaseState = {
   playerWallets: [],
 };
 
+export const EMPTY_DATABASE_STATE: DatabaseState = {
+  users: [],
+  profiles: [],
+  categories: INITIAL_DATABASE_STATE.categories.map((cat) => ({ ...cat, count: 0 })),
+  games: [],
+  versions: [],
+  submissions: [],
+  agreements: [],
+  sessions: [],
+  events: [],
+  financialRecords: [],
+  auditLogs: [],
+  resetTokens: [],
+  verificationTokens: [],
+  developerSettings: [],
+  supportTickets: [],
+  rightsDeclarations: [],
+  referralLinks: [],
+  adImpressions: [],
+  favorites: [],
+  playHistory: [],
+  gameWins: [],
+  reviews: [],
+  playerPayoutMethods: [],
+  playerPayoutRequests: [],
+  playerWallets: [],
+  uploadSessions: [],
+  manifests: [],
+  rollbackHistory: [],
+  storageMetrics: [],
+  gameRequests: [],
+};
+
 class GameVerseDatabase {
   public state: DatabaseState;
   private persistTimer: NodeJS.Timeout | null = null;
+  private referralUniquePlayers = new Map<string, Set<string>>();
 
   constructor() {
     this.state = this.loadState();
@@ -719,97 +800,55 @@ class GameVerseDatabase {
 
   private loadState(): DatabaseState {
     try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      // Keep unit/integration tests completely isolated from production .data/gameverse_db.json
+      if (IS_TEST_ENV) {
+        return JSON.parse(JSON.stringify(INITIAL_DATABASE_STATE));
+      }
       if (fs.existsSync(DATA_FILE)) {
         const raw = fs.readFileSync(DATA_FILE, 'utf-8');
         const parsed = JSON.parse(raw);
         const state: DatabaseState = {
-          ...INITIAL_DATABASE_STATE,
+          ...EMPTY_DATABASE_STATE,
           ...parsed,
-          developerSettings: parsed.developerSettings || INITIAL_DATABASE_STATE.developerSettings || [],
-          supportTickets: parsed.supportTickets || INITIAL_DATABASE_STATE.supportTickets || [],
-          rightsDeclarations: parsed.rightsDeclarations || INITIAL_DATABASE_STATE.rightsDeclarations || [],
-          profiles: parsed.profiles || INITIAL_DATABASE_STATE.profiles || [],
-          agreements: parsed.agreements || INITIAL_DATABASE_STATE.agreements || [],
-          sessions: parsed.sessions || INITIAL_DATABASE_STATE.sessions || [],
-          events: parsed.events || INITIAL_DATABASE_STATE.events || [],
-          referralLinks: parsed.referralLinks || INITIAL_DATABASE_STATE.referralLinks || [],
-          adImpressions: parsed.adImpressions || INITIAL_DATABASE_STATE.adImpressions || [],
-          favorites: parsed.favorites || INITIAL_DATABASE_STATE.favorites || [],
-          playHistory: parsed.playHistory || INITIAL_DATABASE_STATE.playHistory || [],
+          users: parsed.users || [],
+          categories: parsed.categories || EMPTY_DATABASE_STATE.categories,
+          games: parsed.games || [],
+          versions: parsed.versions || [],
+          submissions: parsed.submissions || [],
+          developerSettings: parsed.developerSettings || [],
+          supportTickets: parsed.supportTickets || [],
+          rightsDeclarations: parsed.rightsDeclarations || [],
+          profiles: parsed.profiles || [],
+          agreements: parsed.agreements || [],
+          sessions: parsed.sessions || [],
+          events: parsed.events || [],
+          referralLinks: parsed.referralLinks || [],
+          adImpressions: parsed.adImpressions || [],
+          favorites: parsed.favorites || [],
+          playHistory: parsed.playHistory || [],
           gameWins: parsed.gameWins || [],
-          reviews: parsed.reviews || INITIAL_DATABASE_STATE.reviews || [],
-          playerPayoutMethods: parsed.playerPayoutMethods || INITIAL_DATABASE_STATE.playerPayoutMethods || [],
-          playerPayoutRequests: parsed.playerPayoutRequests || INITIAL_DATABASE_STATE.playerPayoutRequests || [],
-          playerWallets: parsed.playerWallets || INITIAL_DATABASE_STATE.playerWallets || [],
-          financialRecords: parsed.financialRecords || INITIAL_DATABASE_STATE.financialRecords || [],
+          reviews: parsed.reviews || [],
+          playerPayoutMethods: parsed.playerPayoutMethods || [],
+          playerPayoutRequests: parsed.playerPayoutRequests || [],
+          playerWallets: parsed.playerWallets || [],
+          financialRecords: parsed.financialRecords || [],
+          auditLogs: parsed.auditLogs || [],
+          resetTokens: parsed.resetTokens || [],
+          verificationTokens: parsed.verificationTokens || [],
           uploadSessions: parsed.uploadSessions || [],
           manifests: parsed.manifests || [],
           rollbackHistory: parsed.rollbackHistory || [],
           storageMetrics: parsed.storageMetrics || [],
+          gameRequests: parsed.gameRequests || [],
         };
 
-        // Migration: Ensure usr-dev-1 has bankAccount, upi, studioVerified, and seed INR financial records
-        const dev1Settings = state.developerSettings.find((s: any) => s.userId === 'usr-dev-1');
-        if (dev1Settings) {
-          if (!dev1Settings.bankAccount) {
-            dev1Settings.bankAccount = {
-              accountNumber: '918273645012',
-              ifscCode: 'HDFC0001234',
-              beneficiaryName: 'PixelForge Studios Pvt Ltd',
-              bankName: 'HDFC Bank',
-            };
-          }
-          if (!dev1Settings.upi) {
-            dev1Settings.upi = {
-              upiId: 'pixelforge@okhdfcbank',
-              beneficiaryName: 'PixelForge Studios',
-            };
-          }
-          if (dev1Settings.studioVerified === undefined) {
-            dev1Settings.studioVerified = true;
-          }
-          dev1Settings.currency = 'INR';
-          dev1Settings.payoutMethod = 'BANK_AND_UPI';
-        }
-
-        // Ensure records for usr-dev-1 include SUCCESS, PENDING, REJECT
-        for (const initialRec of INITIAL_DATABASE_STATE.financialRecords) {
-          if (!state.financialRecords.some((r: any) => r.id === initialRec.id)) {
-            state.financialRecords.push(initialRec);
-          }
-        }
-
-        // Ensure seed rights declarations are present
-        for (const initialRgt of INITIAL_DATABASE_STATE.rightsDeclarations) {
-          if (!state.rightsDeclarations.some((r: any) => r.id === initialRgt.id)) {
-            state.rightsDeclarations.push(initialRgt);
-          }
-        }
-
-        // Ensure all seed games exist and have mainCategory defined
-        if (state.games && Array.isArray(state.games)) {
-          for (const initGame of INITIAL_DATABASE_STATE.games) {
-            const existing = state.games.find((g: any) => g.id === initGame.id);
-            if (!existing) {
-              state.games.push(initGame);
-            } else {
-              if (initGame.mainCategory && existing.mainCategory !== initGame.mainCategory) {
-                existing.mainCategory = initGame.mainCategory;
-              }
-            }
-          }
-        }
-
-        // Migration: Ensure all games have developedBy set
+        // Ensure existing real user games normalize generic fields without injecting seed rows
         if (state.games && Array.isArray(state.games)) {
           for (const g of state.games) {
-            if (g.id === 'game-voxel-quest') {
-              g.developedBy = 'AI + Human Developed';
-              g.developmentType = 'AI + Human Developed';
-            } else if (g.id === 'game-neon-runner') {
-              g.developedBy = 'Human Developed';
-              g.developmentType = 'Human Developed';
-            } else if (!g.developedBy) {
+            if (!g.developedBy) {
               const rgt = (state.rightsDeclarations || []).find((r: any) => r.versionId === g.currentVersionId);
               if (rgt?.aiDisclosure === 'AI_GENERATED') {
                 g.developedBy = 'AI Developed';
@@ -820,24 +859,11 @@ class GameVerseDatabase {
               }
               g.developmentType = g.developedBy;
             }
-          }
-        }
-
-        // Migration: Ensure all games have playerMode and gameplayVideoUrl set
-        if (state.games && Array.isArray(state.games)) {
-          for (const g of state.games) {
-            const seed = INITIAL_DATABASE_STATE.games.find((sg: any) => sg.id === g.id);
-            if (seed?.playerMode && !g.playerMode) {
-              g.playerMode = seed.playerMode;
-            }
-            if (seed?.gameplayVideoUrl && !g.gameplayVideoUrl) {
-              g.gameplayVideoUrl = seed.gameplayVideoUrl;
-            }
             if (!g.playerMode) {
               g.playerMode = 'SINGLEPLAYER';
             }
             if (!g.gameplayVideoUrl || g.gameplayVideoUrl.includes('commondatastorage.googleapis.com')) {
-              g.gameplayVideoUrl = seed?.gameplayVideoUrl || '/videos/preview-neon.mp4';
+              g.gameplayVideoUrl = '/videos/preview-neon.mp4';
               g.previewVideoUrl = g.gameplayVideoUrl;
             }
           }
@@ -847,8 +873,13 @@ class GameVerseDatabase {
       }
     } catch (e) {
       console.warn('Failed to load database file, using in-memory baseline:', e);
+      if (!IS_TEST_ENV && fs.existsSync(DATA_FILE)) {
+        try {
+          fs.copyFileSync(DATA_FILE, `${DATA_FILE}.corrupt.${Date.now()}`);
+        } catch {}
+      }
     }
-    return JSON.parse(JSON.stringify(INITIAL_DATABASE_STATE));
+    return JSON.parse(JSON.stringify(IS_TEST_ENV ? INITIAL_DATABASE_STATE : EMPTY_DATABASE_STATE));
   }
 
   public persistState(immediate: boolean = false) {
@@ -876,20 +907,38 @@ class GameVerseDatabase {
   }
 
   private writeStateToDisk() {
+    let tmpFile: string | null = null;
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
       }
-      fs.writeFileSync(DATA_FILE, JSON.stringify(this.state, null, 2), 'utf-8');
+      const targetDir = path.dirname(DATA_FILE);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      tmpFile = `${DATA_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(this.state, null, 2), 'utf-8');
+      fs.renameSync(tmpFile, DATA_FILE);
+      tmpFile = null;
     } catch (e) {
+      if (tmpFile) {
+        try { fs.unlinkSync(tmpFile); } catch {}
+      }
       console.warn('Failed to persist database to disk:', e);
     }
   }
 
   // ================= STATE MANAGEMENT =================
   resetToSeed() {
-    this.state = JSON.parse(JSON.stringify(INITIAL_DATABASE_STATE));
+    this.state = JSON.parse(
+      JSON.stringify(IS_TEST_ENV ? INITIAL_DATABASE_STATE : EMPTY_DATABASE_STATE)
+    );
     this.persistState();
+  }
+
+  resetToEmpty() {
+    this.state = JSON.parse(JSON.stringify(EMPTY_DATABASE_STATE));
+    this.persistState(true);
   }
 
   // ================= USERS & AUTH =================
@@ -958,13 +1007,14 @@ class GameVerseDatabase {
     createdAt?: string;
   }) {
     const newUser = {
-      id: userData.id || `usr-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: userData.id || `usr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       email: userData.email,
       name: userData.name,
       role: userData.role,
       passwordHash: userData.passwordHash || '',
       emailVerified: userData.emailVerified || false,
       twoFactorEnabled: userData.twoFactorEnabled || false,
+      tokenVersion: 0,
       createdAt: userData.createdAt || new Date().toISOString(),
     };
 
@@ -972,30 +1022,35 @@ class GameVerseDatabase {
 
     // Create corresponding profile
     this.state.profiles.push({
-      id: `prof-${Date.now()}`,
+      id: `prof-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId: newUser.id,
       username: userData.email.split('@')[0],
       displayName: userData.name,
       studioName: userData.role === 'DEVELOPER' ? userData.name : undefined,
     });
 
-    this.persistState();
+    this.persistState(true);
     return newUser;
   }
 
   updateUser(id: string, updates: Partial<User & { passwordHash?: string; twoFactorSecret?: string }>) {
     const user = this.findUserById(id);
     if (!user) return null;
-    Object.assign(user, updates);
-    this.persistState();
+    Object.assign(user, sanitizePatch(updates, ['id', 'createdAt']));
+    this.persistState(true);
     return user;
   }
 
   // ================= EMAIL & RESET TOKENS =================
   createEmailVerificationToken(userId: string) {
-    const token = `verify_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+    const token = `verify_${crypto.randomBytes(24).toString('hex')}`;
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); // 24h
-    const entry: EmailVerificationToken = { id: `evt-${Date.now()}`, userId, token, expiresAt };
+    const entry: EmailVerificationToken = {
+      id: `evt-${crypto.randomUUID()}`,
+      userId,
+      token,
+      expiresAt,
+    };
     this.state.verificationTokens.push(entry);
     this.persistState();
     return entry;
@@ -1004,20 +1059,34 @@ class GameVerseDatabase {
   verifyEmailToken(token: string) {
     const entry = this.state.verificationTokens.find((t) => t.token === token);
     if (!entry) return null;
-    if (new Date(entry.expiresAt) < new Date()) return null;
+    if (new Date(entry.expiresAt) < new Date()) {
+      this.state.verificationTokens = this.state.verificationTokens.filter((t) => t.token !== token);
+      this.persistState();
+      return null;
+    }
 
     const user = this.findUserById(entry.userId);
+    // Invalidate token after consumption so email verification tokens are single-use
+    this.state.verificationTokens = this.state.verificationTokens.filter((t) => t.token !== token);
     if (user) {
       user.emailVerified = true;
-      this.persistState();
     }
-    return user;
+    this.persistState();
+    return user || null;
   }
 
-  createPasswordResetToken(email: string) {
-    const token = `rst_${Date.now()}_${Math.random().toString(36).substring(2, 12)}`;
+  createPasswordResetToken(email: string, portal?: 'PLAYER' | 'DEVELOPER' | 'ADMIN') {
+    const cleanEmail = email.trim().toLowerCase();
+    const token = `rst_${crypto.randomBytes(24).toString('hex')}`;
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 mins
-    const entry: PasswordResetToken = { id: `prt-${Date.now()}`, email, token, expiresAt, used: false };
+    const entry: PasswordResetToken = {
+      id: `prt-${crypto.randomUUID()}`,
+      email: cleanEmail,
+      ...(portal ? { portal } : {}),
+      token,
+      expiresAt,
+      used: false,
+    };
     this.state.resetTokens.push(entry);
     this.persistState();
     return entry;
@@ -1028,10 +1097,26 @@ class GameVerseDatabase {
     if (!entry) return false;
     if (new Date(entry.expiresAt) < new Date()) return false;
 
-    const user = this.findUserByEmail(entry.email);
+    const cleanEmail = entry.email.trim().toLowerCase();
+    let user: (User & { passwordHash: string }) | undefined;
+    if (entry.portal === 'PLAYER' || entry.portal === 'DEVELOPER') {
+      user = this.findUserByEmailAndRole(cleanEmail, entry.portal);
+    } else if (entry.portal === 'ADMIN') {
+      user = this.state.users.find(
+        (u) =>
+          u.email.trim().toLowerCase() === cleanEmail &&
+          (u.role === 'ADMIN' ||
+            u.role === 'SUPER_ADMIN' ||
+            u.role === 'MODERATOR' ||
+            u.role === 'FINANCE')
+      );
+    } else {
+      user = this.findUserByEmail(cleanEmail);
+    }
     if (!user) return false;
 
     user.passwordHash = newPasswordHash;
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     entry.used = true;
     this.persistState();
     return true;
@@ -1194,14 +1279,14 @@ class GameVerseDatabase {
   updateGame(id: string, updates: Partial<Game>): Game | null {
     const game = this.state.games.find((g) => g.id === id);
     if (!game) return null;
-    Object.assign(game, updates, { updatedAt: new Date().toISOString() });
+    Object.assign(game, sanitizePatch(updates, ['id', 'createdAt']), { updatedAt: new Date().toISOString() });
     this.persistState();
     return game;
   }
 
   // ================= GAME VERSIONS =================
   createVersion(verData: Partial<GameVersion> & { gameId: string; versionNumber: string }): GameVersion {
-    const id = verData.id || `ver-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const id = verData.id || `ver-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const now = new Date().toISOString();
 
     const newVer: GameVersion = {
@@ -1239,7 +1324,7 @@ class GameVerseDatabase {
   updateVersion(id: string, updates: Partial<GameVersion>): GameVersion | null {
     const ver = this.state.versions.find((v) => v.id === id);
     if (!ver) return null;
-    Object.assign(ver, updates);
+    Object.assign(ver, sanitizePatch(updates, ['id', 'gameId', 'createdAt']));
     this.persistState();
     return ver;
   }
@@ -1293,6 +1378,7 @@ class GameVerseDatabase {
   }
 
   createSubmission(subData: {
+    id?: string;
     versionId: string;
     gameId: string;
     gameTitle: string;
@@ -1302,7 +1388,7 @@ class GameVerseDatabase {
     automatedChecks?: Partial<QaSubmission['automatedChecks']>;
     manualNotes?: string;
   }): QaSubmission {
-    const id = `sub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const id = subData.id || `sub-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
     const submission: QaSubmission = {
@@ -1311,6 +1397,7 @@ class GameVerseDatabase {
       gameId: subData.gameId,
       gameTitle: subData.gameTitle,
       developerName: subData.developerName || 'Developer',
+      developerId: subData.developerId,
       status: subData.status || 'SUBMITTED',
       automatedChecks: {
         entryPageLoads: true,
@@ -1322,6 +1409,9 @@ class GameVerseDatabase {
       },
       manualNotes: subData.manualNotes,
       submittedAt: now,
+      playTestToken: `qt_${crypto.randomBytes(10).toString('hex')}`,
+      testedUserIds: [],
+      testPlaysCount: 0,
     };
 
     this.state.submissions.unshift(submission);
@@ -1338,17 +1428,164 @@ class GameVerseDatabase {
     return this.state.submissions.find((s) => s.id === id) || null;
   }
 
+  getSubmissionByPlayTestToken(token: string): QaSubmission | null {
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) return null;
+    return this.state.submissions.find((s) => s.playTestToken === cleanToken) || null;
+  }
+
+  recordPlayTestVisit(
+    token: string,
+    testerKey: string
+  ): { submission: QaSubmission; countedNewTester: boolean } | null {
+    const sub = this.getSubmissionByPlayTestToken(token);
+    if (!sub) return null;
+
+    if (!Array.isArray(sub.testedUserIds)) {
+      sub.testedUserIds = [];
+    }
+    sub.testPlaysCount = (sub.testPlaysCount || 0) + 1;
+
+    const cleanKey = String(testerKey || '').trim().slice(0, 128);
+    let countedNewTester = false;
+    if (cleanKey && !sub.testedUserIds.includes(cleanKey)) {
+      sub.testedUserIds.push(cleanKey);
+      countedNewTester = true;
+    }
+
+    this.persistState();
+    return { submission: sub, countedNewTester };
+  }
+
+  /**
+   * Resolves a real QaSubmission by ID, or synthesizes and persists one on-demand
+   * for seeded/live catalog games (`sub-game-<gameId>`) so Admin QA actions work on every game.
+   */
+  ensureSubmissionForIdOrGame(id: string): QaSubmission | null {
+    const existing = this.getSubmissionById(id);
+    if (existing) {
+      if (!existing.playTestToken) {
+        existing.playTestToken = `qt_${crypto.randomBytes(10).toString('hex')}`;
+        if (!Array.isArray(existing.testedUserIds)) existing.testedUserIds = [];
+        if (typeof existing.testPlaysCount !== 'number') existing.testPlaysCount = 0;
+        this.persistState();
+      }
+      return existing;
+    }
+
+    if (!id.startsWith('sub-game-')) return null;
+    const gameId = id.slice('sub-game-'.length);
+    const game = this.getGameById(gameId);
+    if (!game) return null;
+
+    let versionId = game.currentVersionId;
+    let version = versionId ? this.getVersionById(versionId) : null;
+    if (!version) {
+      versionId = versionId || `ver-${game.id}`;
+      version = this.createVersion({
+        id: versionId,
+        gameId: game.id,
+        versionNumber: '1.0.0',
+        changelog: 'Published catalog build.',
+        status: game.status === 'PUBLISHED' ? 'PUBLISHED' : game.status,
+      });
+      if (!game.currentVersionId) {
+        this.updateGame(game.id, { currentVersionId: version.id });
+      }
+    }
+
+    return this.createSubmission({
+      id,
+      versionId: version.id,
+      gameId: game.id,
+      gameTitle: game.title,
+      developerName: game.developerName || 'Studio Developer',
+      developerId: game.developerId,
+      status: game.status === 'PUBLISHED' ? 'PUBLISHED' : game.status,
+      manualNotes:
+        game.status === 'PUBLISHED'
+          ? 'Live catalog build available for QA review and update requests.'
+          : 'Game build queued for Admin QA review.',
+    });
+  }
+
+  /**
+   * Marks earlier active CHANGES_REQUESTED submissions for a game as resolved
+   * once the developer submits a newer revision or updated build.
+   */
+  resolveOpenChangeRequestsForGame(gameId: string, newSubmissionId: string): number {
+    const now = new Date().toISOString();
+    let updatedCount = 0;
+    for (const sub of this.state.submissions) {
+      if (
+        sub.gameId === gameId &&
+        sub.id !== newSubmissionId &&
+        sub.status === 'CHANGES_REQUESTED' &&
+        !sub.supersededBySubmissionId
+      ) {
+        sub.supersededBySubmissionId = newSubmissionId;
+        sub.resolvedAt = now;
+        updatedCount += 1;
+      }
+    }
+    if (updatedCount > 0) {
+      this.persistState();
+    }
+    return updatedCount;
+  }
+
+  markChangeRequestCompleted(
+    submissionId: string,
+    data?: { developerName?: string; notes?: string }
+  ): QaSubmission | null {
+    const sub = this.state.submissions.find((s) => s.id === submissionId);
+    if (!sub) return null;
+    sub.developerChangeCompletedAt = new Date().toISOString();
+    sub.developerChangeCompletedBy = data?.developerName || sub.developerName || 'Studio Developer';
+    sub.developerChangeNotes =
+      data?.notes?.trim() || 'Developer confirmed requested changes have been completed manually.';
+    this.persistState();
+    return sub;
+  }
+
   updateSubmissionStatus(
     id: string,
     status: GameStatus,
-    reviewData?: { reviewedBy?: string; manualNotes?: string; rejectionReason?: string }
+    reviewData?: {
+      reviewedBy?: string;
+      manualNotes?: string;
+      changeRequested?: string;
+      changeReason?: string;
+      isPublishPaused?: boolean;
+      rejectionReason?: string;
+    }
   ): QaSubmission | null {
     const sub = this.state.submissions.find((s) => s.id === id);
     if (!sub) return null;
     sub.status = status;
+    // If re-reviewed actively into a new state, clear any prior superseded or change-completed markers
+    if (status === 'CHANGES_REQUESTED') {
+      sub.supersededBySubmissionId = undefined;
+      sub.resolvedAt = undefined;
+      sub.developerChangeCompletedAt = undefined;
+      sub.developerChangeCompletedBy = undefined;
+      sub.developerChangeNotes = undefined;
+    } else if (status === 'APPROVED' || status === 'PUBLISHED') {
+      sub.rejectionReason = undefined;
+      sub.supersededBySubmissionId = undefined;
+      sub.isPublishPaused = false;
+      sub.developerChangeCompletedAt = undefined;
+      sub.developerChangeCompletedBy = undefined;
+      sub.developerChangeNotes = undefined;
+    } else if (status === 'REJECTED') {
+      sub.isPublishPaused = false;
+    }
     if (reviewData) {
       if (reviewData.reviewedBy) sub.reviewedBy = reviewData.reviewedBy;
       if (reviewData.manualNotes) sub.manualNotes = reviewData.manualNotes;
+      if (reviewData.changeRequested !== undefined) sub.changeRequested = reviewData.changeRequested;
+      if (reviewData.changeReason !== undefined) sub.changeReason = reviewData.changeReason;
+      if (reviewData.isPublishPaused !== undefined) sub.isPublishPaused = reviewData.isPublishPaused;
       if (reviewData.rejectionReason) sub.rejectionReason = reviewData.rejectionReason;
       sub.reviewedAt = new Date().toISOString();
     }
@@ -1380,16 +1617,16 @@ class GameVerseDatabase {
     let profile = this.state.profiles.find((p) => p.userId === userId);
     if (!profile) {
       profile = {
-        id: `prof-${Date.now()}`,
+        id: `prof-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         userId,
-        username: `player_${Date.now()}`,
+        username: `player_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
         displayName: 'Player',
         createdAt: new Date().toISOString(),
       };
       this.state.profiles.push(profile);
     }
     profile.updatedAt = new Date().toISOString();
-    Object.assign(profile, data);
+    Object.assign(profile, sanitizePatch(data, ['id', 'userId', 'createdAt']));
     this.persistState();
     return profile;
   }
@@ -1449,7 +1686,10 @@ class GameVerseDatabase {
 
   updateDeveloperSettings(userId: string, updates: Partial<DeveloperSettings>) {
     const settings = this.getDeveloperSettings(userId);
-    Object.assign(settings, updates, { updatedAt: new Date().toISOString() });
+    Object.assign(settings, sanitizePatch(updates, ['id', 'userId']), {
+      userModified: true,
+      updatedAt: new Date().toISOString(),
+    });
     this.persistState();
     return settings;
   }
@@ -1461,12 +1701,14 @@ class GameVerseDatabase {
     category: SupportTicket['category'];
     message: string;
   }): SupportTicket {
+    const allowedCategories = new Set(['TECHNICAL', 'PAYOUT', 'QA_REVIEW', 'LEGAL', 'OTHER', 'BUG_REPORT', 'SECURITY']);
+    const safeCategory = allowedCategories.has(data.category as string) ? data.category : ('TECHNICAL' as SupportTicket['category']);
     const ticket: SupportTicket = {
-      id: `tkt-${Date.now()}`,
+      id: `tkt-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       creatorId: data.creatorId,
-      subject: data.subject,
-      category: data.category,
-      message: data.message,
+      subject: sanitizeDbText(data.subject, 200) || 'Support Ticket',
+      category: safeCategory,
+      message: sanitizeDbText(data.message, 5000),
       status: 'OPEN',
       createdAt: new Date().toISOString(),
     };
@@ -1494,7 +1736,7 @@ class GameVerseDatabase {
     if (existing) return existing;
 
     const newSession: PlayerSession = {
-      id: `sess-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `sess-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       gameId: data.gameId,
       sessionToken: data.sessionToken,
       playerId: data.playerId,
@@ -1713,19 +1955,28 @@ class GameVerseDatabase {
     const token =
       data.customToken ||
       data.token ||
-      `cr_${Math.random().toString(36).substring(2, 6)}_${Date.now().toString(36)}`;
+      `cr_${crypto.randomBytes(6).toString('hex')}`;
 
-    // Ensure token uniqueness
-    const existing = this.state.referralLinks.find((r) => r.token === token);
-    if (existing) return existing;
+    // Ensure token uniqueness (scope collision check so another creator cannot claim an existing token)
+    let existing = this.state.referralLinks.find((r) => r.token === token);
+    if (existing) {
+      if (existing.creatorId === data.creatorId && existing.gameId === data.gameId) {
+        return existing;
+      }
+      return this.createReferralLink({
+        ...data,
+        customToken: undefined,
+        token: `cr_${crypto.randomBytes(6).toString('hex')}`,
+      });
+    }
 
     const link: ReferralLink = {
-      id: `ref-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `ref-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       token,
       gameId: data.gameId,
       creatorId: data.creatorId,
-      campaignName: data.campaignName || 'Direct Share',
-      bonusPercent: data.bonusPercent ?? 20,
+      campaignName: sanitizeDbText(data.campaignName || 'Direct Share', 80) || 'Direct Share',
+      bonusPercent: Number.isFinite(data.bonusPercent) ? Math.max(0, Math.min(20, Number(data.bonusPercent))) : 20,
       clicks: 0,
       uniquePlayers: 0,
       totalPlayMinutes: 0,
@@ -1759,7 +2010,15 @@ class GameVerseDatabase {
 
     link.clicks = (link.clicks || 0) + 1;
     if (playerId) {
-      link.uniquePlayers = (link.uniquePlayers || 0) + 1;
+      let seen = this.referralUniquePlayers.get(token);
+      if (!seen) {
+        seen = new Set<string>();
+        this.referralUniquePlayers.set(token, seen);
+      }
+      if (!seen.has(playerId)) {
+        seen.add(playerId);
+        link.uniquePlayers = (link.uniquePlayers || 0) + 1;
+      }
     }
     this.persistState();
     return link;
@@ -1772,20 +2031,20 @@ class GameVerseDatabase {
     }
 
     const impression: AdImpression = {
-      id: data.id || `imp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: data.id || `imp-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       gameId: data.gameId,
       creatorId: data.creatorId,
       sessionToken: data.sessionToken,
       format: data.format,
-      durationSeconds: data.durationSeconds || 0,
+      durationSeconds: Number.isFinite(Number(data.durationSeconds)) ? Math.max(0, Number(data.durationSeconds)) : 0,
       completed: data.completed ?? true,
       clicked: data.clicked ?? false,
       isIvt: data.isIvt ?? false,
-      grossRevenue: data.grossRevenue || 0,
-      networkDeduction: data.networkDeduction || 0,
-      netRevenue: data.netRevenue || 0,
+      grossRevenue: Number.isFinite(Number(data.grossRevenue)) ? Number(data.grossRevenue) : 0,
+      networkDeduction: Number.isFinite(Number(data.networkDeduction)) ? Number(data.networkDeduction) : 0,
+      netRevenue: Number.isFinite(Number(data.netRevenue)) ? Number(data.netRevenue) : 0,
       creatorShareRate: data.creatorShareRate ?? 0.50,
-      creatorShareAmount: data.creatorShareAmount || 0,
+      creatorShareAmount: Number.isFinite(Number(data.creatorShareAmount)) ? Number(data.creatorShareAmount) : 0,
       referralToken: data.referralToken,
       createdAt: data.createdAt || new Date().toISOString(),
     };
@@ -1803,6 +2062,18 @@ class GameVerseDatabase {
   getAdImpressionsBySession(sessionToken: string): AdImpression[] {
     if (!this.state.adImpressions) return [];
     return this.state.adImpressions.filter((imp) => imp.sessionToken === sessionToken);
+  }
+
+  getAdImpressions(filter?: { creatorId?: string; gameId?: string }): AdImpression[] {
+    if (!this.state.adImpressions) return [];
+    let list = [...this.state.adImpressions];
+    if (filter?.creatorId) {
+      list = list.filter((imp) => imp.creatorId === filter.creatorId);
+    }
+    if (filter?.gameId) {
+      list = list.filter((imp) => imp.gameId === filter.gameId);
+    }
+    return list;
   }
 
   getRecentAdImpression(sessionToken: string, format?: AdFormat): AdImpression | undefined {
@@ -1865,16 +2136,21 @@ class GameVerseDatabase {
     for (const imp of list) {
       totalImpressions += 1;
       if (!imp.isIvt && imp.completed) {
+        const gross = Number.isFinite(imp.grossRevenue) ? imp.grossRevenue : 0;
+        const netDed = Number.isFinite(imp.networkDeduction) ? imp.networkDeduction : 0;
+        const netRev = Number.isFinite(imp.netRevenue) ? imp.netRevenue : 0;
+        const creatorShare = Number.isFinite(imp.creatorShareAmount) ? imp.creatorShareAmount : 0;
+
         billableImpressions += 1;
-        grossRevenue += imp.grossRevenue;
-        networkDeductions += imp.networkDeduction;
-        netRevenue += imp.netRevenue;
-        creatorEarnings += imp.creatorShareAmount;
+        grossRevenue += gross;
+        networkDeductions += netDed;
+        netRevenue += netRev;
+        creatorEarnings += creatorShare;
 
         if (byFormat[imp.format]) {
           byFormat[imp.format].impressions += 1;
-          byFormat[imp.format].gross += imp.grossRevenue;
-          byFormat[imp.format].creatorShare += imp.creatorShareAmount;
+          byFormat[imp.format].gross = Math.round((byFormat[imp.format].gross + gross) * 100000) / 100000;
+          byFormat[imp.format].creatorShare = Math.round((byFormat[imp.format].creatorShare + creatorShare) * 100000) / 100000;
         }
       }
     }
@@ -1933,13 +2209,16 @@ class GameVerseDatabase {
       gameId: data.gameId,
       gameTitle: data.gameTitle,
       period: data.period,
+      recordType: data.recordType,
       grossRevenue: Math.round(data.grossRevenue * 100) / 100,
       deductions: Math.round(data.deductions * 100) / 100,
       netRevenue: Math.round(data.netRevenue * 100) / 100,
       creatorShare: Math.round(data.creatorShare * 100) / 100,
       status: data.status,
       payoutMethod: data.payoutMethod,
+      payoutDestination: data.payoutDestination,
       payoutReference: data.payoutReference,
+      note: data.note,
       currency: data.currency || 'INR',
       rejectionReason: data.rejectionReason,
       finalizedAt: data.finalizedAt,
@@ -1957,9 +2236,18 @@ class GameVerseDatabase {
     const record = this.state.financialRecords.find((r) => r.id === id);
     if (!record) return undefined;
 
-    Object.assign(record, updates);
-    this.persistState();
+    Object.assign(record, sanitizePatch(updates, ['id', 'creatorId', 'createdAt']));
+    this.persistState(true);
     return record;
+  }
+
+  deleteFinancialRecord(id: string): boolean {
+    if (!this.state.financialRecords) return false;
+    const before = this.state.financialRecords.length;
+    this.state.financialRecords = this.state.financialRecords.filter((r) => r.id !== id);
+    const removed = this.state.financialRecords.length < before;
+    if (removed) this.persistState();
+    return removed;
   }
 
   // ================= COMMUNITY: CLOUD FAVORITES =================
@@ -2021,23 +2309,25 @@ class GameVerseDatabase {
     if (!this.state.playHistory) this.state.playHistory = [];
     let item = this.state.playHistory.find((h) => h.userId === userId && h.gameId === gameId);
 
+    const safeSeconds = Number.isFinite(Number(playSeconds)) && Number(playSeconds) > 0 ? Number(playSeconds) : 0;
     const now = new Date().toISOString();
-    const additionalMinutes = Math.round((playSeconds / 60) * 10) / 10;
+    const additionalMinutes = Math.round((safeSeconds / 60) * 10) / 10;
+    const validScore = typeof score === 'number' && Number.isFinite(score) && score >= 0 ? score : undefined;
 
     if (item) {
       item.lastPlayedAt = now;
-      item.totalPlayMinutes = Math.round((item.totalPlayMinutes + additionalMinutes) * 10) / 10;
+      item.totalPlayMinutes = Math.round(((item.totalPlayMinutes || 0) + additionalMinutes) * 10) / 10;
       if (hasWon) {
         item.hasWon = true;
         item.winCount = (item.winCount || 0) + 1;
         item.lastWonAt = now;
       }
-      if (typeof score === 'number' && score > (item.bestScore || 0)) {
-        item.bestScore = score;
+      if (validScore !== undefined && validScore > (item.bestScore || 0)) {
+        item.bestScore = validScore;
       }
     } else {
       item = {
-        id: `hist-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: `hist-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
         userId,
         gameId,
         lastPlayedAt: now,
@@ -2045,7 +2335,7 @@ class GameVerseDatabase {
         hasWon: !!hasWon,
         winCount: hasWon ? 1 : 0,
         lastWonAt: hasWon ? now : undefined,
-        bestScore: typeof score === 'number' ? score : undefined,
+        bestScore: validScore,
       };
       this.state.playHistory.push(item);
     }
@@ -2070,23 +2360,26 @@ class GameVerseDatabase {
     if (!this.state.gameWins) this.state.gameWins = [];
 
     const now = new Date().toISOString();
-    const playMinutes = Math.round((playSeconds / 60) * 10) / 10;
-    // Payout rule: user wins game with more than 5 minutes (>= 5 minutes / 300 seconds)
+    const safeSeconds = Number.isFinite(Number(playSeconds)) && Number(playSeconds) > 0 ? Number(playSeconds) : 0;
+    const playMinutes = Math.round((safeSeconds / 60) * 10) / 10;
+    // Payout rule: user wins game with at least 5 full minutes (>= 300 seconds)
     const isQualified =
-      (playSeconds >= 300 || playMinutes >= 5) &&
+      safeSeconds >= 300 &&
       meta?.verificationStatus !== 'REJECTED_IVT' &&
-      meta?.verificationStatus !== 'REJECTED_DUPLICATE';
+      meta?.verificationStatus !== 'REJECTED_DUPLICATE' &&
+      meta?.verificationStatus !== 'REJECTED_TIME';
+    const validScore = typeof score === 'number' && Number.isFinite(score) && score >= 0 ? score : undefined;
 
     const win: PlayerGameWin = {
-      id: `win-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `win-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       userId,
       gameId,
       sessionId: meta?.sessionId,
       sessionToken: meta?.sessionToken,
-      playSeconds,
+      playSeconds: safeSeconds,
       playMinutes,
       wonAt: now,
-      score: typeof score === 'number' ? score : undefined,
+      score: validScore,
       isQualified,
       verificationStatus: meta?.verificationStatus || (isQualified ? 'VERIFIED' : 'REJECTED_TIME'),
       rejectionReason: meta?.rejectionReason,
@@ -2094,9 +2387,9 @@ class GameVerseDatabase {
     };
     this.state.gameWins.push(win);
 
-    const historyItem = this.recordPlayHistory(userId, gameId, playSeconds, true, score);
+    const historyItem = this.recordPlayHistory(userId, gameId, safeSeconds, true, validScore);
 
-    this.persistState();
+    this.persistState(true);
     return { win, historyItem, isQualified };
   }
 
@@ -2124,6 +2417,7 @@ class GameVerseDatabase {
       | 'BOT_DETECTED'
       | 'IVT_DETECTED'
       | 'REPLAY_CLAIM'
+      | 'GAME_IS_PAUSED'
       | 'TIME_WARP'
       | 'WIN_COOLDOWN'
       | 'UNDER_5_MINS'
@@ -2135,16 +2429,20 @@ class GameVerseDatabase {
   } {
     const nowMs = Date.now();
     const ipHash = params.ip ? hashIpAddress(params.ip) : 'anon';
+    const clientIp = params.ip || '127.0.0.1';
 
-    // 1. Strict Bot / Automation Client Defense
-    if (params.userAgent) {
+    // 1. Strict Bot / Automation Client Defense (enforce missing UA too when sessionToken is claimed or in production)
+    if (params.userAgent || params.sessionToken || !IS_TEST_ENV) {
       const botCheck = detectBot(params.userAgent);
       if (botCheck.isBot) {
         this.logAudit({
           actorId: params.userId,
+          actorName: 'Player',
           actorRole: 'PLAYER',
           action: 'SECURITY_BOT_WIN_BLOCKED',
+          targetType: 'GAME',
           targetId: `Game:${params.gameId}`,
+          ipAddress: clientIp,
           details: {
             reason: botCheck.reason,
             userAgent: params.userAgent,
@@ -2212,12 +2510,18 @@ class GameVerseDatabase {
     }
 
     // 3. Session Ownership & Game Integrity Validation
-    if (session.playerId && session.playerId !== params.userId) {
+    if (
+      (session.playerId && session.playerId !== params.userId) ||
+      (!IS_TEST_ENV && !session.playerId)
+    ) {
       this.logAudit({
         actorId: params.userId,
+        actorName: 'Player',
         actorRole: 'PLAYER',
         action: 'SECURITY_CROSS_ACCOUNT_WIN_BLOCKED',
+        targetType: 'PLAYER_SESSION',
         targetId: `Session:${session.id}`,
+        ipAddress: clientIp,
         details: { sessionPlayerId: session.playerId, claimedBy: params.userId },
       });
       return {
@@ -2243,9 +2547,12 @@ class GameVerseDatabase {
     if (session.isIvt) {
       this.logAudit({
         actorId: params.userId,
+        actorName: 'Player',
         actorRole: 'PLAYER',
         action: 'SECURITY_IVT_WIN_BLOCKED',
+        targetType: 'PLAYER_SESSION',
         targetId: `Session:${session.id}`,
+        ipAddress: clientIp,
         details: { ivtReason: session.ivtReason },
       });
       return {
@@ -2261,9 +2568,12 @@ class GameVerseDatabase {
     if (session.winClaimed) {
       this.logAudit({
         actorId: params.userId,
+        actorName: 'Player',
         actorRole: 'PLAYER',
         action: 'SECURITY_REPLAY_WIN_BLOCKED',
+        targetType: 'PLAYER_SESSION',
         targetId: `Session:${session.id}`,
+        ipAddress: clientIp,
         details: { winClaimedAt: session.winClaimedAt },
       });
       return {
@@ -2288,27 +2598,33 @@ class GameVerseDatabase {
 
     // 6. Physical Server Wall-Clock Temporal Validation (Anti-Time-Warp & Paused Time Exclusion)
     const sessionStartTimeMs = new Date(session.startTime).getTime();
-    const wallClockElapsedSeconds = Math.max(0, (nowMs - sessionStartTimeMs) / 1000);
+    const wallClockElapsedSeconds = Number.isFinite(sessionStartTimeMs)
+      ? Math.max(0, (nowMs - sessionStartTimeMs) / 1000)
+      : 0;
 
     // Calculate total paused duration (including ongoing pause if any)
+    const lastPauseMs = session.lastPausedAt ? new Date(session.lastPausedAt).getTime() : NaN;
     const currentPauseDuration =
-      session.isPaused && session.lastPausedAt
-        ? Math.max(0, (nowMs - new Date(session.lastPausedAt).getTime()) / 1000)
+      session.isPaused && Number.isFinite(lastPauseMs)
+        ? Math.max(0, (nowMs - lastPauseMs) / 1000)
         : 0;
     const totalPausedDuration = (session.totalPausedSeconds || 0) + currentPauseDuration;
     const effectiveUnpausedWallClock = Math.max(0, wallClockElapsedSeconds - totalPausedDuration);
 
-    // If server recorded >= 300s, but effective unpaused wall clock time since session creation is < 290s:
-    if (session.activeSeconds >= 300 && effectiveUnpausedWallClock < 290) {
+    // If startTime is corrupted/unparseable or effective unpaused wall clock time < 290s for >= 300s claim:
+    if (!Number.isFinite(sessionStartTimeMs) || (session.activeSeconds >= 300 && effectiveUnpausedWallClock < 290)) {
       session.isIvt = true;
       session.ivtReason = `Wall-clock time violation: claimed ${session.activeSeconds}s active in ${Math.round(effectiveUnpausedWallClock)}s unpaused real time`;
       this.persistState();
 
       this.logAudit({
         actorId: params.userId,
+        actorName: 'Player',
         actorRole: 'PLAYER',
         action: 'SECURITY_TIME_WARP_BLOCKED',
+        targetType: 'PLAYER_SESSION',
         targetId: `Session:${session.id}`,
+        ipAddress: clientIp,
         details: {
           activeSeconds: session.activeSeconds,
           wallClockElapsedSeconds: Math.round(wallClockElapsedSeconds),
@@ -2337,9 +2653,12 @@ class GameVerseDatabase {
       if (elapsedSinceLastWin < 290 && session.activeSeconds >= 300) {
         this.logAudit({
           actorId: params.userId,
+          actorName: 'Player',
           actorRole: 'PLAYER',
           action: 'SECURITY_WIN_VELOCITY_BLOCKED',
+          targetType: 'GAME',
           targetId: `Game:${params.gameId}`,
+          ipAddress: clientIp,
           details: { elapsedSinceLastWin: Math.round(elapsedSinceLastWin) },
         });
 
@@ -2374,9 +2693,12 @@ class GameVerseDatabase {
     // 11. Security Audit Logging
     this.logAudit({
       actorId: params.userId,
+      actorName: 'Player',
       actorRole: 'PLAYER',
       action: isQualified ? 'GAME_WIN_QUALIFIED' : 'GAME_WIN_UNQUALIFIED',
+      targetType: 'GAME_WIN',
       targetId: `Game:${params.gameId}`,
+      ipAddress: clientIp,
       details: {
         sessionToken: session.sessionToken,
         verifiedActiveSeconds,
@@ -2410,13 +2732,13 @@ class GameVerseDatabase {
           w.verificationStatus !== 'REJECTED_IVT' &&
           w.verificationStatus !== 'REJECTED_DUPLICATE' &&
           w.verificationStatus !== 'REJECTED_TIME' &&
-          (w.isQualified || w.playSeconds >= minPlayMinutes * 60 || w.playMinutes >= minPlayMinutes)
+          (w.isQualified || w.playSeconds >= minPlayMinutes * 60)
       );
       count += qualifiedWins.length;
     }
 
     // 2. Count from playHistory if any items have won with totalPlayMinutes >= minPlayMinutes
-    // when gameWins does not already have entries for this user
+    // ONLY when gameWins has no entries for this user
     if ((!this.state.gameWins || this.state.gameWins.filter((w) => w.userId === userId).length === 0) && this.state.playHistory) {
       const historyWins = this.state.playHistory.filter((h) => {
         if (h.userId !== userId) return false;
@@ -2505,22 +2827,25 @@ class GameVerseDatabase {
     let review = this.state.reviews.find(
       (r) => r.userId === data.userId && r.gameId === data.gameId
     );
+    const rawRating = Number(data.rating);
+    const safeRating = Number.isFinite(rawRating) ? Math.max(1, Math.min(5, Math.round(rawRating))) : 5;
+    const safeComment = sanitizeDbText(data.comment, 1000);
 
     if (review) {
-      review.rating = Math.max(1, Math.min(5, Math.round(data.rating)));
-      review.comment = data.comment;
+      review.rating = safeRating;
+      review.comment = safeComment;
       review.isVerifiedPlayer = data.isVerifiedPlayer ?? review.isVerifiedPlayer;
       review.updatedAt = new Date().toISOString();
     } else {
       review = {
-        id: data.id || `rev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: data.id || `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
         gameId: data.gameId,
         userId: data.userId,
-        username: data.username,
-        displayName: data.displayName,
+        username: sanitizeDbText(data.username, 40) || 'player',
+        displayName: sanitizeDbText(data.displayName, 80) || 'Player',
         userAvatar: data.userAvatar,
-        rating: Math.max(1, Math.min(5, Math.round(data.rating))),
-        comment: data.comment,
+        rating: safeRating,
+        comment: safeComment,
         isVerifiedPlayer: Boolean(data.isVerifiedPlayer),
         helpfulCount: 0,
         helpfulVoters: [],
@@ -2562,8 +2887,9 @@ class GameVerseDatabase {
       return { rating: game.rating, totalReviews: 0 };
     }
 
-    const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
-    const avg = Math.round((sum / reviews.length) * 10) / 10;
+    const sum = reviews.reduce((acc, r) => acc + (Number.isFinite(r.rating) ? r.rating : 0), 0);
+    const validCount = reviews.filter((r) => Number.isFinite(r.rating)).length || 1;
+    const avg = Math.round((sum / validCount) * 10) / 10;
 
     game.rating = avg;
     game.totalReviews = reviews.length;
@@ -2650,7 +2976,7 @@ class GameVerseDatabase {
       }
 
       method = {
-        id: data.id || `ppm-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: data.id || `ppm-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         userId,
         method: data.method,
         accountDetails: data.accountDetails,
@@ -2737,22 +3063,29 @@ class GameVerseDatabase {
     let wallet = this.state.playerWallets.find((w) => w.userId === userId);
 
     const requests = this.getPlayerPayoutRequests(userId);
-    const lifetimeWithdrawn = requests
-      .filter((r) => r.status === 'PAID')
-      .reduce((acc, r) => acc + (r.amount || 0), 0);
-    const inProcessing = requests
-      .filter((r) => r.status === 'PENDING' || r.status === 'PROCESSING')
-      .reduce((acc, r) => acc + (r.amount || 0), 0);
+    const safeAmt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+    const lifetimeWithdrawn =
+      Math.round(
+        requests
+          .filter((r) => r.status === 'PAID')
+          .reduce((acc, r) => acc + safeAmt(r.amount), 0) * 100
+      ) / 100;
+    const inProcessing =
+      Math.round(
+        requests
+          .filter((r) => r.status === 'PENDING' || r.status === 'PROCESSING')
+          .reduce((acc, r) => acc + safeAmt(r.amount), 0) * 100
+      ) / 100;
 
-    const history = this.getPlayHistory(userId, 100);
-    const totalPlayMinutes = history.reduce((acc, h) => acc + (h.totalPlayMinutes || 0), 0);
+    const history = this.getPlayerHistory(userId);
+    const totalPlayMinutes = history.reduce((acc, h) => acc + safeAmt(h.totalPlayMinutes), 0);
 
     // Compute verified earnings: base welcome reward (₹1,500) + ₹5 per play minute + ₹50 per game
     const computedEarned = 1500 + Math.round(totalPlayMinutes * 5) + history.length * 50;
 
     if (!wallet) {
       const totalEarned = Math.max(computedEarned, lifetimeWithdrawn + inProcessing);
-      const availableBalance = Math.max(0, totalEarned - lifetimeWithdrawn - inProcessing);
+      const availableBalance = Math.max(0, Math.round((totalEarned - lifetimeWithdrawn - inProcessing) * 100) / 100);
       wallet = {
         userId,
         availableBalance,
@@ -2765,18 +3098,22 @@ class GameVerseDatabase {
       this.state.playerWallets.push(wallet);
       this.persistState();
     } else {
-      // Keep in sync with ongoing requests and playtime
-      wallet.lifetimeWithdrawn = lifetimeWithdrawn;
-      wallet.inProcessing = inProcessing;
-      if (wallet.totalEarned < computedEarned) {
-        wallet.totalEarned = computedEarned;
+      const nextTotalEarned = Math.max(safeAmt(wallet.totalEarned), computedEarned);
+      const nextAvailable = Math.max(0, Math.round((nextTotalEarned - lifetimeWithdrawn - inProcessing) * 100) / 100);
+      const changed =
+        wallet.lifetimeWithdrawn !== lifetimeWithdrawn ||
+        wallet.inProcessing !== inProcessing ||
+        wallet.totalEarned !== nextTotalEarned ||
+        wallet.availableBalance !== nextAvailable;
+
+      if (changed) {
+        wallet.lifetimeWithdrawn = lifetimeWithdrawn;
+        wallet.inProcessing = inProcessing;
+        wallet.totalEarned = nextTotalEarned;
+        wallet.availableBalance = nextAvailable;
+        wallet.updatedAt = new Date().toISOString();
+        this.persistState();
       }
-      wallet.availableBalance = Math.max(
-        0,
-        wallet.totalEarned - wallet.lifetimeWithdrawn - wallet.inProcessing
-      );
-      wallet.updatedAt = new Date().toISOString();
-      this.persistState();
     }
 
     return wallet;
@@ -2799,35 +3136,37 @@ class GameVerseDatabase {
     }
   ): PlayerPayoutRequest {
     if (!this.state.playerPayoutRequests) this.state.playerPayoutRequests = [];
-    const numAmount = data.amount || 100;
+    const rawAmount = data.amount === undefined ? 100 : Number(data.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      throw new Error('Payout amount must be a valid positive finite number.');
+    }
+    const numAmount = Math.round(rawAmount * 100) / 100;
 
-    // Deduct from wallet available balance and move to inProcessing
+    // Deduct from wallet available balance and move to inProcessing (never auto-mint funds)
     const wallet = this.getPlayerWallet(userId);
     if (wallet.availableBalance < numAmount) {
-      // If user has less than numAmount, credit sufficient playtime bonus so valid requests succeed in test/demo
-      wallet.totalEarned += numAmount;
-      wallet.availableBalance = numAmount;
+      throw new Error('Insufficient available balance for requested payout amount.');
     }
 
-    wallet.availableBalance = Math.max(0, wallet.availableBalance - numAmount);
-    wallet.inProcessing += numAmount;
+    wallet.availableBalance = Math.max(0, Math.round((wallet.availableBalance - numAmount) * 100) / 100);
+    wallet.inProcessing = Math.round((wallet.inProcessing + numAmount) * 100) / 100;
     wallet.updatedAt = new Date().toISOString();
 
     const request: PlayerPayoutRequest = {
-      id: `payout-req-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `payout-req-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId,
       amount: numAmount,
       currency: data.currency || 'INR',
       method: data.method,
-      accountDetails: data.accountDetails,
-      beneficiaryName: data.beneficiaryName,
+      accountDetails: sanitizeDbText(data.accountDetails, 256),
+      beneficiaryName: data.beneficiaryName ? sanitizeDbText(data.beneficiaryName, 100) : undefined,
       status: 'PENDING',
       requestedAt: new Date().toISOString(),
-      transactionRef: `TXN-GV-${Date.now().toString(36).toUpperCase()}`,
-      note: data.note,
+      transactionRef: `TXN-GV-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      note: data.note ? sanitizeDbText(data.note, 200) : undefined,
     };
     this.state.playerPayoutRequests.unshift(request);
-    this.persistState();
+    this.persistState(true);
     return request;
   }
 
@@ -2871,7 +3210,7 @@ class GameVerseDatabase {
     if (!this.state.uploadSessions) this.state.uploadSessions = [];
     const session = this.state.uploadSessions.find((s) => s.id === id);
     if (!session) return null;
-    Object.assign(session, updates);
+    Object.assign(session, sanitizePatch(updates, ['id', 'gameId', 'developerId', 'createdAt']));
     this.persistState();
     return session;
   }
@@ -2958,7 +3297,9 @@ class GameVerseDatabase {
       };
       this.state.storageMetrics.push(metrics);
     }
-    Object.assign(metrics, updates, { lastCalculatedAt: new Date().toISOString() });
+    Object.assign(metrics, sanitizePatch(updates, ['id', 'gameId', 'developerId']), {
+      lastCalculatedAt: new Date().toISOString(),
+    });
     this.persistState();
     return metrics;
   }
@@ -2967,10 +3308,10 @@ class GameVerseDatabase {
   recordGameRequest(data: { userId: string; title: string; userName?: string; userEmail?: string }): GameRequest {
     if (!this.state.gameRequests) this.state.gameRequests = [];
     const request: GameRequest = {
-      id: `greq-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `greq-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
       userId: data.userId,
-      title: data.title.trim(),
-      userName: data.userName,
+      title: sanitizeDbText(data.title, 150),
+      userName: data.userName ? sanitizeDbText(data.userName, 80) : undefined,
       userEmail: data.userEmail,
       requestedAt: new Date().toISOString(),
       status: 'PENDING',

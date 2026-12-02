@@ -99,7 +99,7 @@ export function RecommendationsSkeleton({ count = 8 }: { count?: number }) {
   );
 }
 
-export function PortalShellSkeleton({ portal = 'DEVELOPER' }: { portal?: 'DEVELOPER' | 'ADMIN' }) {
+export function PortalShellSkeleton({ portal = 'DEVELOPER' }: { portal?: 'PLAYER' | 'DEVELOPER' | 'ADMIN' }) {
   return (
     <div className="min-h-screen bg-[#F8FAFC]">
       {/* Sub-Header Skeleton */}
@@ -164,5 +164,5 @@ export function HistorySkeleton() {
 }
 
 export function PayoutsSkeleton() {
-  return <PortalShellSkeleton portal="DEVELOPER" />;
+  return <PortalShellSkeleton portal="PLAYER" />;
 }

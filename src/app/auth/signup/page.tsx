@@ -4,7 +4,6 @@ import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Gamepad2,
   Mail,
   Lock,
   Eye,
@@ -13,7 +12,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ArrowRight,
-  ShieldCheck,
 } from 'lucide-react';
 import { AuthTransitionSkeleton } from '@/components/ui/Skeleton';
 import { useAuth } from '@/context/AuthContext';
@@ -40,7 +38,7 @@ function PlayerSignupContent() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [termsAgreed, setTermsAgreed] = useState(true);
+  const [termsAgreed, setTermsAgreed] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -68,22 +66,6 @@ function PlayerSignupContent() {
         return { score: 1, label: 'Weak', color: 'bg-rose-500 text-rose-600', percent: 20 };
     }
   }, [password]);
-
-  // Listen for Google OAuth popup messages
-  useEffect(() => {
-    const handlePopupMessage = (event: MessageEvent) => {
-      if (typeof window === 'undefined') return;
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type === 'GOOGLE_AUTH_SUCCESS' && event.data.user) {
-        setSession(event.data.user);
-        setSuccessMsg(`Welcome to GameVerse, ${event.data.user.name}! Account registered with Google.`);
-        router.replace('/');
-      }
-    };
-
-    window.addEventListener('message', handlePopupMessage);
-    return () => window.removeEventListener('message', handlePopupMessage);
-  }, [setSession, router]);
 
   // Method 2: Direct Email & Password Registration
   const handleSignup = async (e: React.FormEvent) => {
@@ -363,7 +345,11 @@ function PlayerSignupContent() {
                 <Link href="/terms" className="text-indigo-600 hover:text-indigo-700 font-semibold underline">
                   Terms of Service
                 </Link>{' '}
-                and Privacy Policy.
+                and{' '}
+                <Link href="/privacy" className="text-indigo-600 hover:text-indigo-700 font-semibold underline">
+                  Privacy Policy
+                </Link>
+                .
               </span>
             </label>
           </div>

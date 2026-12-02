@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     const gameRecords = financialRecords.filter((r) => r.gameId === game.id);
     let gameEarnings = gameRecords.reduce((sum, r) => sum + (r.creatorShare || 0), 0);
     if (gameEarnings === 0) {
-      const adStats = gvDb.getAdStats(user!.userId, game.id);
+      const adStats = gvDb.getAdStats(game.id, user!.userId);
       if (adStats && adStats.creatorEarnings > 0) {
         gameEarnings = Math.round(adStats.creatorEarnings * 100) / 100;
       } else if (game.totalPlays > 0) {

@@ -21,13 +21,14 @@ describe('Developer vs Gamer Policy & Zero Cross-Portal Connection Verification 
   it('2. should verify Developer Agreement is 100% focused on studio publishing and has zero gamer links', () => {
     const content = fs.readFileSync(path.join(rootDir, 'src/app/developer/agreement/page.tsx'), 'utf8');
 
-    // Contains creator & publisher terms
+    // Contains creator & publisher terms (no earnings prose outside Revenue Ledger)
     expect(content).toContain('GameVerse Creator Agreement');
     expect(content).toContain('100% IP Ownership');
-    expect(content).toContain('Net Ad Revenue');
-    expect(content).toContain('Net-30 Settlement');
-    expect(content).toContain('₹500.00 INR');
     expect(content).toContain('Invalid Traffic (IVT)');
+    expect(content).toContain('Role & Portal Isolation Guarantee');
+    expect(content).not.toContain('Net Ad Revenue');
+    expect(content).not.toContain('50%');
+    expect(content).not.toContain('70%');
 
     // Links strictly stay inside Developer realm
     expect(content).toContain('/developer');
@@ -150,5 +151,49 @@ describe('Developer vs Gamer Policy & Zero Cross-Portal Connection Verification 
 
     const privacyContent = fs.readFileSync(path.join(rootDir, 'src/app/privacy/page.tsx'), 'utf8');
     expect(privacyContent).not.toContain('Cookie Preferences');
+  });
+
+  // 12. Zero internal phase numbers, fake fallback metrics, or cross-role leaks in UI
+  it('12. should verify UI portals contain zero internal Phase labels, fake metric defaults, or cross-role leaks', () => {
+    const uiPages = [
+      'src/app/admin/launch-checklist/page.tsx',
+      'src/app/admin/page.tsx',
+      'src/app/admin/audit-logs/page.tsx',
+      'src/app/developer/page.tsx',
+      'src/app/developer/games/page.tsx',
+      'src/app/developer/analytics/page.tsx',
+      'src/app/privacy/page.tsx',
+      'src/app/design-system/page.tsx',
+    ];
+
+    for (const relPath of uiPages) {
+      const content = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+      expect(content).not.toMatch(/\bPhase\s+\d+\b/i);
+    }
+
+    const checklistContent = fs.readFileSync(path.join(rootDir, 'src/app/admin/launch-checklist/page.tsx'), 'utf8');
+    expect(checklistContent).not.toContain('EMULATOR BOUND');
+    expect(checklistContent).not.toContain('R2_EMULATOR');
+    expect(checklistContent).not.toContain('Catastrophe');
+
+    const launchLib = fs.readFileSync(path.join(rootDir, 'src/lib/launch.ts'), 'utf8');
+    expect(launchLib).not.toContain('$O(1)$');
+
+    const adminHome = fs.readFileSync(path.join(rootDir, 'src/app/admin/page.tsx'), 'utf8');
+    expect(adminHome).not.toContain('SANDBOX_ISOLATED');
+
+    const privacyContent = fs.readFileSync(path.join(rootDir, 'src/app/privacy/page.tsx'), 'utf8');
+    expect(privacyContent).not.toContain('player or creator');
+    expect(privacyContent).not.toContain('studio details');
+
+    const devAnalytics = fs.readFileSync(path.join(rootDir, 'src/app/developer/analytics/page.tsx'), 'utf8');
+    expect(devAnalytics).not.toContain('+14.8% vs previous window');
+    expect(devAnalytics).not.toContain('desktopPct: 70');
+    expect(devAnalytics).not.toContain('day1Pct: 24.5');
+
+    const devGames = fs.readFileSync(path.join(rootDir, 'src/app/developer/games/page.tsx'), 'utf8');
+    expect(devGames).not.toContain('?? 12.4');
+    expect(devGames).not.toContain('?? 744');
+    expect(devGames).not.toContain('|| 4.8');
   });
 });

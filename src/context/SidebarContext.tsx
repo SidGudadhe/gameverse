@@ -25,7 +25,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     !pathname.startsWith('/developer') &&
     !pathname.startsWith('/admin') &&
     !pathname.startsWith('/design-system') &&
-    !pathname.startsWith('/sandbox');
+    !pathname.startsWith('/sandbox') &&
+    !pathname.startsWith('/play-test');
 
   // Load user collapse preference on client mount
   useEffect(() => {

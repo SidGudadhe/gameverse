@@ -25,9 +25,9 @@ export async function GET(req: NextRequest) {
       certificate,
       deploymentChecklist,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to evaluate launch readiness: ${err.message}` },
+      { success: false, error: 'Failed to evaluate launch readiness.' },
       { status: 500 }
     );
   }
@@ -58,9 +58,9 @@ export async function POST(req: NextRequest) {
       message: 'GameVerse Production Launch authorized and cryptographically signed off!',
       certificate: result.certificate,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Production sign-off failed: ${err.message}` },
+      { success: false, error: 'Production sign-off failed.' },
       { status: 500 }
     );
   }

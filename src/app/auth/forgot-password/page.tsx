@@ -11,27 +11,33 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [resetToken, setResetToken] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg('');
 
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, portal: 'PLAYER' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setLoading(false);
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Unable to process password recovery request right now.');
+        return;
+      }
       setSubmitted(true);
       if (data.resetToken) {
         setResetToken(data.resetToken);
       }
     } catch {
       setLoading(false);
-      setSubmitted(true);
+      setErrorMsg('Network error while requesting password recovery.');
     }
   };
 
@@ -65,13 +71,27 @@ export default function ForgotPasswordPage() {
               If an account with <span className="font-semibold text-slate-900">{email}</span> exists, you will receive recovery instructions.
             </p>
             {resetToken && (
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 font-mono text-[11px] text-cyan-800 break-all">
-                Test Token: {resetToken}
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                <div className="font-mono text-[11px] text-cyan-800 break-all">
+                  Test Token: {resetToken}
+                </div>
+                <Link
+                  href={`/auth/reset-password?token=${encodeURIComponent(resetToken)}`}
+                  className="inline-block text-xs font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
+                >
+                  Open Reset Password Page &rarr;
+                </Link>
               </div>
             )}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
             <Input
               label="Account Email"
               type="email"

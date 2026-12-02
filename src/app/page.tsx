@@ -36,6 +36,18 @@ export default function HomePage() {
       {/* Featured Hero Showcase */}
       <HeroCarousel featuredGames={featuredGames.length > 0 ? featuredGames : allGames} />
 
+      {allGames.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2 shadow-xs">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center mx-auto">
+            <Gamepad2 className="w-5 h-5" />
+          </div>
+          <h1 className="font-heading font-black text-xl text-slate-900">No Games Published Yet</h1>
+          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+            There are currently 0 published games in the catalog. Once creators submit and publish HTML5 or WebGL builds, they will appear here automatically.
+          </p>
+        </div>
+      )}
+
       {/* Recommended For You Section */}
       <AdaptiveRecommendations
         title="Recommended For You"

@@ -29,15 +29,19 @@ export async function POST(req: NextRequest) {
     const { user, errorResponse } = requireAuth(req);
     if (errorResponse) return errorResponse;
 
-    const body = await req.json();
-    const { gameId } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+    const { gameId } = body as { gameId?: unknown };
 
-    if (!gameId) {
-      return NextResponse.json({ error: 'gameId is required.' }, { status: 400 });
+    if (!gameId || typeof gameId !== 'string' || !gameId.trim() || gameId.length > 128) {
+      return NextResponse.json({ error: 'Valid gameId string is required.' }, { status: 400 });
     }
 
-    const game = gvDb.getGameById(gameId) || gvDb.getGameBySlug(gameId);
-    if (!game) {
+    const cleanId = gameId.trim();
+    const game = gvDb.getGameById(cleanId) || gvDb.getGameBySlug(cleanId);
+    if (!game || game.status !== 'PUBLISHED') {
       return NextResponse.json({ error: 'Game not found.' }, { status: 404 });
     }
 

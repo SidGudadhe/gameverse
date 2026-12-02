@@ -106,7 +106,7 @@ export default function DeveloperLayout({ children }: { children: React.ReactNod
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed mb-6">
             Your current active session is registered as a <span className="font-mono text-indigo-700 font-bold bg-indigo-50 px-1 py-0.5 rounded">PLAYER</span> ({user?.email || 'Gamer'}).
-            To publish HTML5/WebGL games, manage versions, and earn revenue, activate your Creator Studio account or sign in with your Developer credentials.
+            To publish HTML5/WebGL games, manage versions, and inspect analytics, activate your Creator Studio account or sign in with your Developer credentials.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link href="/developer/auth/login" className="w-full">

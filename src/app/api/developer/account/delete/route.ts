@@ -29,9 +29,9 @@ export async function GET(req: NextRequest) {
       scheduledDeletionAt: dbUser.scheduledDeletionAt || null,
       daysRemaining,
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Failed to fetch account deletion status: ${err.message}` },
+      { success: false, error: 'Failed to fetch account deletion status.' },
       { status: 500 }
     );
   }
@@ -42,8 +42,11 @@ export async function POST(req: NextRequest) {
     const { user: authUser, errorResponse } = requireRole(req, 'DEVELOPER');
     if (errorResponse) return errorResponse;
 
-    const body = await req.json().catch(() => ({}));
-    const action = body.action || 'REQUEST_DELETION';
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const action = typeof (body as any).action === 'string' ? (body as any).action : 'REQUEST_DELETION';
 
     const dbUser = gvDb.findUserById(authUser!.userId);
     if (!dbUser) {
@@ -108,9 +111,9 @@ export async function POST(req: NextRequest) {
     } else {
       return NextResponse.json({ success: false, error: 'Invalid action.' }, { status: 400 });
     }
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: `Account deletion action failed: ${err.message}` },
+      { success: false, error: 'Account deletion action failed.' },
       { status: 500 }
     );
   }

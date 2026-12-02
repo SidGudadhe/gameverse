@@ -136,7 +136,7 @@ export default function PlayerTermsOfServicePage() {
           <p>As a player on GameVerse, you agree to maintain fair play and respect the community. You agree NOT to:</p>
           <ul className="list-disc list-inside space-y-2 text-slate-700 pl-2">
             <li>Use automated scripts, bots, clickers, or macros to spoof game playtime, generate fake heartbeats, or manipulate rewards.</li>
-            <li>Attempt to break out of, tamper with, or circumvent browser iframe security or sandboxing controls (<code className="text-xs bg-slate-100 text-slate-800 border border-slate-200 px-1 py-0.5 rounded font-mono">sandbox=&quot;allow-scripts allow-same-origin&quot;</code>).</li>
+            <li>Attempt to break out of, tamper with, or circumvent browser iframe security or sandboxing controls (<code className="text-xs bg-slate-100 text-slate-800 border border-slate-200 px-1 py-0.5 rounded font-mono">sandbox=&quot;allow-scripts allow-same-origin allow-pointer-lock&quot;</code>).</li>
             <li>Post offensive, abusive, hateful, defamatory, or promotional spam in game reviews or community ratings.</li>
             <li>Interfere with platform infrastructure, overload API endpoints, or compromise other players&apos; accounts.</li>
           </ul>

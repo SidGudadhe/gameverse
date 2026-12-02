@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/security/middleware';
 import { generateToken } from '@/lib/auth';
+import { sanitizeSafeUrl } from '@/lib/security';
+import { sanitizePlainText } from '@/lib/community';
 import { gvDb } from '@/lib/database';
 
 export async function POST(req: NextRequest) {
@@ -8,12 +10,26 @@ export async function POST(req: NextRequest) {
   if (errorResponse) return errorResponse;
 
   try {
-    const body = await req.json();
-    const { agreementVersion, studioName, website, bio } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload.' }, { status: 400 });
+    }
+    const { agreementVersion, studioName, website, bio } = body as Record<string, any>;
 
-    if (!agreementVersion) {
+    const cleanAgreementVersion = sanitizePlainText(agreementVersion, 32);
+    if (!cleanAgreementVersion) {
       return NextResponse.json(
         { success: false, error: 'Agreement version confirmation is required.' },
+        { status: 400 }
+      );
+    }
+
+    const cleanStudioName = sanitizePlainText(studioName, 80) || sanitizePlainText(user!.name, 80) || 'Creator Studio';
+    const cleanBio = bio !== undefined ? sanitizePlainText(bio, 1000) : undefined;
+    const cleanWebsite = website !== undefined ? sanitizeSafeUrl(website, { allowRelative: false }) : undefined;
+    if (cleanWebsite === null) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid website URL. Use an http:// or https:// URL.' },
         { status: 400 }
       );
     }
@@ -23,7 +39,7 @@ export async function POST(req: NextRequest) {
     // 1. Record Creator Agreement
     const agreement = gvDb.saveAgreement({
       userId: user!.userId,
-      agreementVersion,
+      agreementVersion: cleanAgreementVersion,
       ipAddress: ip,
       accountStatus: 'ACTIVE',
     });
@@ -37,10 +53,10 @@ export async function POST(req: NextRequest) {
 
     // 3. Update Studio Profile
     const profile = gvDb.updateProfile(user!.userId, {
-      studioName: studioName || user!.name,
-      displayName: studioName || user!.name,
-      website: website || undefined,
-      bio: bio || undefined,
+      studioName: cleanStudioName,
+      displayName: cleanStudioName,
+      website: cleanWebsite || undefined,
+      bio: cleanBio || undefined,
     });
 
     // 4. Write Audit Log
@@ -59,7 +75,9 @@ export async function POST(req: NextRequest) {
       userId: activeUser ? activeUser.id : user!.userId,
       email: activeUser ? activeUser.email : user!.email,
       role: 'DEVELOPER',
+      portal: 'DEVELOPER',
       name: activeUser ? activeUser.name : user!.name,
+      tokenVersion: activeUser?.tokenVersion ?? 1,
     });
 
     const response = NextResponse.json({
@@ -76,14 +94,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Set developer session cookies
-    response.cookies.set('gameverse_session', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60,
-    });
+    // Set developer portal session cookie cleanly without overwriting other portals
     response.cookies.set('gameverse_developer_session', token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -93,7 +104,7 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: 'Failed to complete developer onboarding.' }, { status: 500 });
   }
 }

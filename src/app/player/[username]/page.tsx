@@ -1,9 +1,10 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
-import Link from 'next/link';
 import { gvDb } from '@/lib/database';
 import GameCard from '@/components/GameCard';
-import { User, Heart, Gamepad2, Sparkles, Calendar, Shield } from 'lucide-react';
+import { Heart, Gamepad2, Sparkles, Calendar, Shield } from 'lucide-react';
+
+export const dynamic = 'force-dynamic';
 
 interface PlayerProfilePageProps {
   params: {
@@ -15,15 +16,22 @@ export default function PlayerProfilePage({ params }: PlayerProfilePageProps) {
   const cleanUsername = params.username.trim().replace(/^@/, '');
   const profile = gvDb.getProfileByUsername(cleanUsername);
 
-  if (!profile) {
+  if (!profile || profile.username.startsWith('deleted_user_')) {
+    notFound();
+  }
+
+  const owner = gvDb.getUserById(profile.userId);
+  if (
+    !owner ||
+    owner.role !== 'PLAYER' ||
+    owner.deletedAt ||
+    owner.name === 'ERASED_ACCOUNT_DEACTIVATED'
+  ) {
     notFound();
   }
 
   const favoriteGames = gvDb.getFavoriteGames(profile.userId);
-  const playHistory = gvDb.getPlayHistory(profile.userId, 10);
-  const totalReviews = gvDb
-    .getReviewsByGame('') // to count user reviews
-    .filter((r) => r.userId === profile.userId).length;
+  const allPlayHistory = gvDb.getPlayerHistory(profile.userId);
 
   const joinDate = profile.createdAt
     ? new Date(profile.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
@@ -67,6 +75,12 @@ export default function PlayerProfilePage({ params }: PlayerProfilePageProps) {
             </div>
 
             {/* Badges / Joined */}
+            {profile.bio && (
+              <p className="text-xs sm:text-sm text-slate-600 max-w-2xl leading-relaxed">
+                {profile.bio}
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-1 text-xs text-slate-500">
               <span className="flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -94,7 +108,7 @@ export default function PlayerProfilePage({ params }: PlayerProfilePageProps) {
 
           <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 text-center">
             <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono">
-              {playHistory.length}
+              {allPlayHistory.length}
             </div>
             <div className="text-[11px] text-slate-500 uppercase tracking-wider font-semibold mt-0.5">
               Titles Played

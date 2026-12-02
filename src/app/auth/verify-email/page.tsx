@@ -1,17 +1,20 @@
 'use client';
 
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, useState, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { CheckCircle2, XCircle, ArrowRight, Mail } from 'lucide-react';
+import { CheckCircle2, XCircle, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import GameVerseLogo from '@/components/ui/GameVerseLogo';
+import { useAuth } from '@/context/AuthContext';
 
 function VerifyEmailContent() {
+  const { refreshUser } = useAuth();
   const searchParams = useSearchParams();
   const token = searchParams.get('token');
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState('');
+  const verifiedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -20,16 +23,22 @@ function VerifyEmailContent() {
       return;
     }
 
+    if (verifiedTokenRef.current === token) {
+      return;
+    }
+    verifiedTokenRef.current = token;
+
     fetch('/api/auth/verify-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
     })
       .then((res) => res.json())
-      .then((data) => {
+      .then(async (data) => {
         if (data.success) {
           setStatus('success');
           setMessage('Your email address has been verified successfully!');
+          await refreshUser().catch(() => {});
         } else {
           setStatus('error');
           setMessage(data.error || 'Verification failed or token expired.');
@@ -39,7 +48,7 @@ function VerifyEmailContent() {
         setStatus('error');
         setMessage('Network error while verifying email.');
       });
-  }, [token]);
+  }, [token, refreshUser]);
 
   return (
     <div className="w-full max-w-md space-y-6 bg-white p-8 rounded-3xl border border-slate-200 shadow-xl text-center">

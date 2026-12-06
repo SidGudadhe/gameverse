@@ -715,7 +715,9 @@ export default function MyGamesPage() {
                           <span>{Number(game.rating || 0).toFixed(1)}</span>
                         </div>
                         <span className="text-[10px] text-slate-500 block">
-                          v{game.versionCount || 1} Build
+                          {typeof game.versionCount === 'number'
+                            ? `${game.versionCount} ${game.versionCount === 1 ? 'Build' : 'Builds'}`
+                            : 'No Builds'}
                         </span>
                       </div>
                     </div>

@@ -125,8 +125,7 @@ export async function POST(req: NextRequest) {
 
   let resolvedEmail = '';
   let resolvedName = '';
-  let resolvedAvatar =
-    'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=150&auto=format&fit=crop&q=80';
+  let resolvedAvatar = '';
 
   // 1. Cryptographically verify Google Identity Services ID Token / Credential if provided
   const rawToken = body?.credential || body?.idToken;

@@ -56,13 +56,9 @@ export default function GameSubmitPage() {
   const [versionNumber, setVersionNumber] = useState('1.0.0');
   const [changelog, setChangelog] = useState('Initial public release build.');
 
-  // Visual Assets state
-  const [thumbnailUrl, setThumbnailUrl] = useState(
-    'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=800&q=80'
-  );
-  const [bannerUrl, setBannerUrl] = useState(
-    'https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=1600&q=80'
-  );
+  // Visual Assets state (initialized empty — never pre-filled with sample stock images)
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
   const [gameplayVideoUrl, setGameplayVideoUrl] = useState('');
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [videoDurationSecs, setVideoDurationSecs] = useState<number | null>(null);
@@ -441,9 +437,9 @@ export default function GameSubmitPage() {
         controlsGuide: controls,
         versionNumber,
         changelog,
-        thumbnailUrl,
-        bannerUrl,
-        screenshots: [thumbnailUrl],
+        thumbnailUrl: thumbnailUrl.trim(),
+        bannerUrl: bannerUrl.trim(),
+        screenshots: thumbnailUrl.trim() ? [thumbnailUrl.trim()] : [],
         aiDisclosure,
         developedBy,
         developmentType: developedBy,

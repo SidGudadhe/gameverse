@@ -61,11 +61,10 @@ export async function GET(req: NextRequest) {
     return buildErrorHtmlResponse(error, 400);
   }
 
-  const isProdRuntime = process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true';
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
   let resolvedEmail = '';
   let resolvedName = '';
-  let resolvedAvatar =
-    'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=150&auto=format&fit=crop&q=80';
+  let resolvedAvatar = '';
 
   if (code && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     try {
@@ -99,10 +98,10 @@ export async function GET(req: NextRequest) {
   }
 
   if (!resolvedEmail) {
-    if (isProdRuntime) {
+    if (!isTestEnv) {
       return buildErrorHtmlResponse('Google OAuth authorization failed or missing authorization code.', 400);
     }
-    // Local dev / test-suite simulation when invoked without an OAuth authorization code
+    // Test-suite fixture when invoked without an OAuth authorization code
     resolvedEmail = 'sidprojects96@gmail.com';
     resolvedName = 'Sid Gudadhe';
   }

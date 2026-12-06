@@ -73,14 +73,11 @@ export default function AdminReviewPage({ params }: { params: { id: string } }) 
   const [copiedSha, setCopiedSha] = useState(false);
   const [copiedTestLink, setCopiedTestLink] = useState(false);
 
-  // Simulated live console output for sandbox inspection
+  // Live sandbox event console output (populated strictly from real GV_* postMessage events)
   const [consoleLogs, setConsoleLogs] = useState<string[]>([
-    '[INIT] Sandbox iframe mounted on isolated origin',
-    '[SECURITY] CSP headers enforced: sandbox="allow-scripts allow-same-origin allow-pointer-lock"',
-    '[ENGINE] HTML5 Canvas / WebGL context acquired',
-    '[AUDIO] WebAudio API context resumed on user interaction',
-    '[RUNTIME] Build executing at stable 60 FPS',
+    '[INIT] Sandbox iframe mounted. Awaiting live telemetry events (GV_*)...',
   ]);
+  const [hasLiveTelemetryEvents, setHasLiveTelemetryEvents] = useState(false);
 
   const fetchSubmission = async (silent = false) => {
     try {
@@ -116,6 +113,7 @@ export default function AdminReviewPage({ params }: { params: { id: string } }) 
     const onSandboxMessage = (e: MessageEvent) => {
       if (!e.data || typeof e.data !== 'object' || !e.data.type) return;
       if (String(e.data.type).startsWith('GV_')) {
+        setHasLiveTelemetryEvents(true);
         setConsoleLogs((prev) => [
           ...prev.slice(-19),
           `[SDK ${new Date().toLocaleTimeString()}] ${JSON.stringify(e.data)}`,
@@ -1481,7 +1479,9 @@ export default function AdminReviewPage({ params }: { params: { id: string } }) 
                   <Terminal className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Sandbox Telemetry Console</span>
                 </span>
-                <span className="text-[10px] text-emerald-400">RUNNING (60 FPS)</span>
+                <span className={`text-[10px] ${hasLiveTelemetryEvents ? 'text-emerald-400' : 'text-slate-400'}`}>
+                  {hasLiveTelemetryEvents ? 'LIVE EVENTS ACTIVE' : 'LISTENING'}
+                </span>
               </div>
               <div className="space-y-1 text-slate-400 max-h-32 overflow-y-auto scrollbar-thin">
                 {consoleLogs.map((log, idx) => (

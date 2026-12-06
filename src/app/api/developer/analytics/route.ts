@@ -105,7 +105,7 @@ export async function GET(req: NextRequest) {
     const acquisition = {
       organicStarts: organicSessions.length,
       referralStarts: referralSessions.length,
-      organicPct: totalStarts > 0 ? Math.round((organicSessions.length / totalStarts) * 100) : 100,
+      organicPct: totalStarts > 0 ? Math.round((organicSessions.length / totalStarts) * 100) : 0,
       referralPct: totalStarts > 0 ? Math.round((referralSessions.length / totalStarts) * 100) : 0,
       referralTokens: referralList,
     };

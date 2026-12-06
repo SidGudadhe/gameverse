@@ -14,7 +14,7 @@ interface GameReviewsSectionProps {
 export default function GameReviewsSection({
   gameSlug,
   gameId,
-  initialRating = 4.5,
+  initialRating = 0,
 }: GameReviewsSectionProps) {
   const [reviews, setReviews] = useState<GameReview[]>([]);
   const [averageRating, setAverageRating] = useState(initialRating);

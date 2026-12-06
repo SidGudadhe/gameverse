@@ -35,7 +35,7 @@ export default function StudioProfilePage() {
   const [portfolioUrl, setPortfolioUrl] = useState('');
   const [bio, setBio] = useState('');
   const [accountCreatedAt, setAccountCreatedAt] = useState('');
-  const [studioVerified, setStudioVerified] = useState(true);
+  const [studioVerified, setStudioVerified] = useState<boolean | null>(null);
   const [totalTitles, setTotalTitles] = useState(0);
 
   const [loading, setLoading] = useState(true);
@@ -255,9 +255,17 @@ export default function StudioProfilePage() {
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <span>Studio Profile & Identity</span>
-              <span className="text-xs font-mono font-bold uppercase px-2.5 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
-                Verified Developer
-              </span>
+              {studioVerified !== null && (
+                <span
+                  className={`text-xs font-mono font-bold uppercase px-2.5 py-1 rounded-full border ${
+                    studioVerified
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {studioVerified ? 'Verified Developer' : 'Verification Pending'}
+                </span>
+              )}
             </h1>
             <p className="text-sm text-slate-500 mt-1">
               Public studio metadata and developer contact credentials for your catalog identity.

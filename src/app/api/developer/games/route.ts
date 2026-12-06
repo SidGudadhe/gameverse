@@ -22,21 +22,23 @@ export async function GET(req: NextRequest) {
 
   // Enrich each game with separate metrics: playtime, earnings, performance, direct link
   const enrichedGames = rawGames.map((game) => {
-    // Total play minutes: from session telemetry or calculated baseline
+    // Total play minutes strictly from recorded game field or verified session telemetry (zero synthetic multipliers)
+    const sessions = gvDb.getSessionsByGameId(game.id).filter((s) => !s.isIvt);
+    const sessionPlayMinutes =
+      Math.round((sessions.reduce((sum, s) => sum + (s.activeSeconds || 0), 0) / 60) * 10) / 10;
     const totalPlayMinutes =
-      (game as any).totalPlayMinutes ?? Math.round((game.totalPlays || 0) * 4.8);
+      typeof (game as any).totalPlayMinutes === 'number'
+        ? (game as any).totalPlayMinutes
+        : sessionPlayMinutes;
     const playtimeHours = Math.round((totalPlayMinutes / 60) * 10) / 10;
 
-    // Calculate game-specific in-game ad earnings from financial records or verified ad impressions
+    // Calculate game-specific in-game ad earnings strictly from financial records or verified ad impressions
     const gameRecords = financialRecords.filter((r) => r.gameId === game.id);
     let gameEarnings = gameRecords.reduce((sum, r) => sum + (r.creatorShare || 0), 0);
     if (gameEarnings === 0) {
       const adStats = gvDb.getAdStats(game.id, user!.userId);
       if (adStats && adStats.creatorEarnings > 0) {
         gameEarnings = Math.round(adStats.creatorEarnings * 100) / 100;
-      } else if (game.totalPlays > 0) {
-        // Estimated in-game ad earnings baseline based on verified player play counts
-        gameEarnings = Math.round(game.totalPlays * 0.048 * 100) / 100;
       }
     }
 
@@ -47,14 +49,18 @@ export async function GET(req: NextRequest) {
     const directPath = `/game/${game.slug}`;
     const directFullUrl = `${origin}${directPath}`;
 
-    // Performance index: combination of rating and plays
-    const ratingScore = game.rating || 4.5;
+    // Performance index strictly from verified rating (no fake 4.5 default on unrated titles)
+    const ratingScore = Number(game.rating || 0);
     const performanceTier =
-      ratingScore >= 4.7
+      ratingScore === 0
+        ? 'NEW'
+        : ratingScore >= 4.7
         ? 'EXCELLENT'
         : ratingScore >= 4.0
         ? 'HIGH_PERFORMER'
         : 'STEADY';
+
+    const versionCount = gvDb.getVersionsByGameId(game.id).length;
 
     return {
       ...game,
@@ -63,6 +69,7 @@ export async function GET(req: NextRequest) {
       earnings: gameEarnings,
       avgEarningPerPlay,
       performanceTier,
+      versionCount,
       directPath,
       directFullUrl,
     };

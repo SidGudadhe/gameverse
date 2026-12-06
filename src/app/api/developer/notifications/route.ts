@@ -4,6 +4,30 @@ import { gvDb } from '@/lib/database';
 
 export const dynamic = 'force-dynamic';
 
+function formatRelativeTime(isoDate?: string): string {
+  if (!isoDate) return 'Recently';
+  const parsedMs = new Date(isoDate).getTime();
+  if (!Number.isFinite(parsedMs)) return 'Recently';
+
+  const diffMs = Math.max(0, Date.now() - parsedMs);
+  const diffMins = Math.floor(diffMs / 60_000);
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 30) return `${diffDays} days ago`;
+
+  return new Date(parsedMs).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { user, errorResponse } = requireRole(req, 'DEVELOPER');
@@ -15,49 +39,10 @@ export async function GET(req: NextRequest) {
     const developerGames = gvDb.getGames({ developerId: user.userId });
     const developerSubmissions = gvDb.getSubmissionsByCreator(user.userId);
 
-    // 1. OFFICIAL ADMIN NOTICES (Notice me jo admin Notice dalega)
-    const adminNotices = [
-      {
-        id: 'notice-adm-01',
-        type: 'ADMIN_NOTICE',
-        category: 'SECURITY_COMPLIANCE',
-        title: 'Studio Security & Build QA Review Schedule — November 2026',
-        body: 'All new HTML5, WebGL, and WASM submissions run through automated CSP isolation scanning, manifest verification, and manual QA review before going live on GameVerse. Keep your Creator Studio contact email and build metadata accurate.',
-        author: 'GameVerse QA & Operations',
-        priority: 'IMPORTANT',
-        pinned: true,
-        createdAt: '2026-11-24T18:00:00.000Z',
-        timeAgo: '4 hours ago',
-      },
-      {
-        id: 'notice-adm-02',
-        type: 'ADMIN_NOTICE',
-        category: 'PLATFORM_SDK',
-        title: 'Game Engine SDK Protocol v2.4 Live: 35% Faster Telemetry Boot',
-        body: 'The new lightweight direct CDN runner protocol is now active across all game sandbox frames. All games implementing the GV_READY and GV_PAUSE postMessage handshake will benefit from instantaneous cold-start asset streaming.',
-        author: 'Core Platform Engineering',
-        priority: 'SYSTEM_UPDATE',
-        pinned: false,
-        createdAt: '2026-11-23T14:30:00.000Z',
-        timeAgo: 'Yesterday',
-        actionLabel: 'Read SDK Documentation',
-        actionUrl: '/developer/docs',
-      },
-      {
-        id: 'notice-adm-03',
-        type: 'ADMIN_NOTICE',
-        category: 'COMPLIANCE',
-        title: 'Content Classification Mandatory Audit: Veg/Non-Veg & Player Modes',
-        body: 'All creators must ensure that submitted titles accurately declare their Age Category (Veg Family Safe vs. Non-Veg 16+) and Player Modes (Singleplayer, Multiplayer, or Both). Inaccurate metadata may cause temporary catalog feature suspension.',
-        author: 'Trust & Safety Operations',
-        priority: 'POLICY',
-        pinned: false,
-        createdAt: '2026-11-21T10:15:00.000Z',
-        timeAgo: '3 days ago',
-      },
-    ];
+    // 1. OFFICIAL ADMIN NOTICES (Strictly database/system-backed; zero hardcoded sample notices)
+    const adminNotices: any[] = [];
 
-    // 2. CHANGE / UPDATE REQUESTS (change/update request me jab admin kisi game ko update ya kisi game ko publish karte time change karne ki request dalega ya reject karega)
+    // 2. CHANGE / UPDATE REQUESTS (Strictly sourced from real database submissions for this developer)
     const changeRequests: any[] = [];
 
     // Inspect the latest submission per game belonging to THIS developer
@@ -70,10 +55,12 @@ export async function GET(req: NextRequest) {
 
     latestSubmissionByGame.forEach((sub) => {
       const game = gvDb.getGameById(sub.gameId);
-      const versionNumber = gvDb.getVersionById(sub.versionId)?.versionNumber || 'v1.1';
+      const versionNumber = gvDb.getVersionById(sub.versionId)?.versionNumber || '';
       if (sub.status === 'CHANGES_REQUESTED') {
         const pausedFromLive = Boolean(sub.isPublishPaused || game?.status === 'UNPUBLISHED');
         const isChangeCompleted = Boolean(sub.developerChangeCompletedAt);
+        const createdAt =
+          sub.reviewedAt || sub.submittedAt || game?.updatedAt || new Date().toISOString();
         const noteText =
           sub.changeRequested && sub.changeReason
             ? `What to Change: ${sub.changeRequested}\nReason: ${sub.changeReason}`
@@ -95,7 +82,7 @@ export async function GET(req: NextRequest) {
             : `Admin Change Request: ${sub.gameTitle || game?.title || 'Game Build'}`,
           gameId: sub.gameId,
           gameTitle: sub.gameTitle || game?.title || 'Game Build',
-          gameThumbnail: game?.thumbnailUrl || '/images/default-thumbnail.jpg',
+          gameThumbnail: game?.thumbnailUrl || '/images/placeholders/thumb.png',
           versionId: sub.versionId,
           versionNumber,
           isPublishPaused: pausedFromLive,
@@ -107,15 +94,17 @@ export async function GET(req: NextRequest) {
           adminNote: pausedFromLive
             ? `[Paused from Player Website until updated & re-approved]\n${noteText}`
             : noteText,
-          reviewedBy: sub.reviewedBy || 'QA Lead Admin',
-          createdAt: sub.reviewedAt || sub.submittedAt || new Date().toISOString(),
-          timeAgo: isChangeCompleted ? 'Completed' : 'Just now',
+          reviewedBy: sub.reviewedBy || 'Admin Review',
+          createdAt,
+          timeAgo: isChangeCompleted ? 'Completed' : formatRelativeTime(createdAt),
           actionLabel: isChangeCompleted
             ? 'Edit Game Form'
             : 'Open Game Form & Resubmit to Admin',
           actionUrl: `/developer/submit?edit=${sub.gameId}&requestRef=${sub.id}`,
         });
       } else if (sub.status === 'REJECTED') {
+        const createdAt =
+          sub.reviewedAt || sub.submittedAt || game?.updatedAt || new Date().toISOString();
         changeRequests.push({
           id: `cr-sub-${sub.id}`,
           type: 'BUILD_REJECTED',
@@ -123,17 +112,21 @@ export async function GET(req: NextRequest) {
           title: `Game Build Rejected: ${sub.gameTitle || game?.title || 'Game Build'}`,
           gameId: sub.gameId,
           gameTitle: sub.gameTitle || game?.title || 'Game Build',
-          gameThumbnail: game?.thumbnailUrl || '/images/default-thumbnail.jpg',
+          gameThumbnail: game?.thumbnailUrl || '/images/placeholders/thumb.png',
           versionId: sub.versionId,
           versionNumber,
-          adminNote: sub.rejectionReason || sub.manualNotes || 'Build rejected during moderation review. Please upload a fresh HTML5/WebGL ZIP build archive to resubmit for review.',
-          reviewedBy: sub.reviewedBy || 'Security Moderation Bot',
-          createdAt: sub.reviewedAt || sub.submittedAt || new Date().toISOString(),
-          timeAgo: '2 days ago',
+          adminNote:
+            sub.rejectionReason ||
+            sub.manualNotes ||
+            'Build rejected during moderation review. Please upload a fresh HTML5/WebGL ZIP build archive to resubmit for review.',
+          reviewedBy: sub.reviewedBy || 'Admin Moderation',
+          createdAt,
+          timeAgo: formatRelativeTime(createdAt),
           actionLabel: 'Re-upload Rejected Game',
           actionUrl: `/developer/submit?edit=${sub.gameId}&requestRef=${sub.id}`,
         });
       } else if (sub.status === 'SUBMITTED' || sub.status === 'QA_TESTING') {
+        const createdAt = sub.submittedAt || game?.updatedAt || new Date().toISOString();
         changeRequests.push({
           id: `cr-sub-${sub.id}`,
           type: 'PENDING_ADMIN_REVIEW',
@@ -141,125 +134,95 @@ export async function GET(req: NextRequest) {
           title: `Update Sent to Admin: ${sub.gameTitle || game?.title || 'Game Build'}`,
           gameId: sub.gameId,
           gameTitle: sub.gameTitle || game?.title || 'Game Build',
-          gameThumbnail: game?.thumbnailUrl || '/images/default-thumbnail.jpg',
+          gameThumbnail: game?.thumbnailUrl || '/images/placeholders/thumb.png',
           versionId: sub.versionId,
           versionNumber,
-          adminNote: sub.manualNotes || 'Your updated game information & build archive are queued in the Admin QA Portal awaiting review approval.',
+          adminNote:
+            sub.manualNotes ||
+            'Your updated game information & build archive are queued in the Admin QA Portal awaiting review approval.',
           reviewedBy: 'Pending Admin QA Review',
-          createdAt: sub.submittedAt || new Date().toISOString(),
-          timeAgo: 'Just now',
+          createdAt,
+          timeAgo: formatRelativeTime(createdAt),
           actionLabel: 'Edit Submitted Form',
           actionUrl: `/developer/submit?edit=${sub.gameId}&requestRef=${sub.id}`,
         });
       }
     });
 
-    // Curated QA items strictly for THIS developer's own catalog titles (never cross-tenant)
-    const targetGame = developerGames[0] || null;
-    const secondGame = developerGames[1] || null;
+    // 3. GROWTH & MILESTONE NOTIFICATIONS (Computed strictly from real verified gameplay telemetry)
+    const growthNotifications: any[] = [];
+    for (const game of developerGames) {
+      const sessions = gvDb.getSessionsByGameId(game.id);
+      const validSessions = sessions.filter((s) => !s.isIvt && s.activeSeconds >= 10);
+      const totalActiveSeconds = validSessions.reduce((sum, s) => sum + (s.activeSeconds || 0), 0);
+      const recordedMinutes =
+        typeof game.totalPlayMinutes === 'number' && game.totalPlayMinutes > 0
+          ? game.totalPlayMinutes
+          : Math.round((totalActiveSeconds / 60) * 10) / 10;
+      const playHours = Math.round((recordedMinutes / 60) * 10) / 10;
+      const latestSessionTime =
+        sessions[sessions.length - 1]?.lastHeartbeat ||
+        sessions[sessions.length - 1]?.startTime ||
+        game.updatedAt;
 
-    if (changeRequests.length === 0 && targetGame) {
-      changeRequests.push({
-        id: 'cr-live-01',
-        type: 'CHANGE_REQUESTED',
-        severity: 'ACTION_REQUIRED',
-        title: `Optimization Request: ${targetGame.title}`,
-        gameId: targetGame.id,
-        gameTitle: targetGame.title,
-        gameThumbnail: targetGame.thumbnailUrl,
-        versionNumber: 'v1.2',
-        adminNote: 'Admin Moderation Team: Please upload an updated 16:9 (1280x720) high-resolution gameplay thumbnail and a 30-50s hover gameplay video preview to qualify for front-page GameVerse trending carousel placement.',
-        reviewedBy: 'Catalog Quality Lead',
-        createdAt: '2026-11-24T16:20:00.000Z',
-        timeAgo: '6 hours ago',
-        actionLabel: 'Open Game Form & Resubmit to Admin',
-        actionUrl: `/developer/submit?edit=${targetGame.id}&requestRef=cr-live-01`,
-      });
+      if (playHours >= 1 && validSessions.length > 0) {
+        growthNotifications.push({
+          id: `growth-playtime-${game.id}`,
+          type: 'PLAYTIME_SPIKE',
+          severity: 'HIGH_ENGAGEMENT',
+          title: `Playtime Milestone: ${game.title}`,
+          gameId: game.id,
+          gameTitle: game.title,
+          metric: `${playHours} hrs active playtime`,
+          trend: `${validSessions.length} verified sessions`,
+          body: `${recordedMinutes.toFixed(1)} total minutes of verified player engagement recorded across ${validSessions.length} valid sessions.`,
+          createdAt: latestSessionTime,
+          timeAgo: formatRelativeTime(latestSessionTime),
+          actionLabel: 'View Session Telemetry',
+          actionUrl: `/developer/analytics/${game.id}`,
+        });
+      }
 
-      if (secondGame && secondGame.id !== targetGame.id) {
-        changeRequests.push({
-          id: 'cr-live-02',
-          type: 'APPROVAL_NOTICE',
-          severity: 'APPROVED',
-          title: `Build Approved & Published: ${secondGame.title}`,
-          gameId: secondGame.id,
-          gameTitle: secondGame.title,
-          gameThumbnail: secondGame.thumbnailUrl,
-          versionNumber: 'v1.0',
-          adminNote: 'QA passed: Automated sandbox checks verified 60fps WebGL rendering, zero CSP violations, and responsive touch controls. Game is live in the player catalog.',
-          reviewedBy: 'Platform Lead Reviewer',
-          createdAt: '2026-11-22T11:00:00.000Z',
-          timeAgo: '2 days ago',
-          actionLabel: 'Change / Update Game Info',
-          actionUrl: `/developer/submit?edit=${secondGame.id}`,
-          sandboxUrl: `/sandbox/${secondGame.id}/${secondGame.currentVersionId || 'v1'}`,
+      if (validSessions.length >= 10) {
+        const cleanRatePct =
+          sessions.length > 0 ? Math.round((validSessions.length / sessions.length) * 1000) / 10 : 100;
+        growthNotifications.push({
+          id: `growth-engagement-${game.id}`,
+          type: 'ENGAGEMENT_MILESTONE',
+          severity: 'RETENTION_SURGE',
+          title: `Session Milestone: ${validSessions.length} Verified Plays on ${game.title}`,
+          gameId: game.id,
+          gameTitle: game.title,
+          metric: `${cleanRatePct}% Valid Session Rate`,
+          trend: `${validSessions.length} Verified Sessions`,
+          body: `${validSessions.length} verified player sessions completed telemetry validation.`,
+          createdAt: latestSessionTime,
+          timeAgo: formatRelativeTime(latestSessionTime),
+          actionLabel: 'Inspect Session Analytics',
+          actionUrl: `/developer/analytics/${game.id}`,
+        });
+      }
+
+      const versions = gvDb.getVersionsByGameId(game.id);
+      if (game.status === 'PUBLISHED' && versions.length >= 2 && validSessions.length > 0) {
+        const latestVer = versions[0];
+        growthNotifications.push({
+          id: `growth-update-${game.id}`,
+          type: 'UPDATE_IMPACT',
+          severity: 'POST_UPDATE_LIFT',
+          title: `Build ${latestVer.versionNumber} Active: ${game.title}`,
+          gameId: game.id,
+          gameTitle: game.title,
+          metric: `${versions.length} Releases`,
+          trend: `${game.totalPlays || validSessions.length} Plays`,
+          body: `Latest release ${latestVer.versionNumber} is live with ${validSessions.length} verified player sessions recorded.`,
+          createdAt: latestVer.publishedAt || latestVer.createdAt || latestSessionTime,
+          timeAgo: formatRelativeTime(latestVer.publishedAt || latestVer.createdAt || latestSessionTime),
+          actionLabel: 'Inspect Game Performance',
+          actionUrl: `/developer/analytics/${game.id}`,
         });
       }
     }
-
-    // 3. GROWTH & MILESTONE NOTIFICATIONS
-    const growthNotifications = targetGame
-      ? [
-          {
-            id: 'growth-01',
-            type: 'PLAYTIME_SPIKE',
-            severity: 'HIGH_ENGAGEMENT',
-            title: `Playtime Surge: ${targetGame.title} exceeded milestone!`,
-            gameId: targetGame.id,
-            gameTitle: targetGame.title,
-            metric: '48.5 hrs active playtime',
-            trend: '+42% vs previous period',
-            body: 'Over 48 hours of continuous, verified player engagement recorded. The 5+ minute active gameplay completion rate jumped by 34%.',
-            createdAt: '2026-11-24T17:15:00.000Z',
-            timeAgo: '5 hours ago',
-            actionLabel: 'View Session Telemetry',
-            actionUrl: `/developer/analytics/${targetGame.id}`,
-          },
-          {
-            id: 'growth-02',
-            type: 'ENGAGEMENT_MILESTONE',
-            severity: 'RETENTION_SURGE',
-            title: `Completion Milestone: 94.2% Session Stability on ${targetGame.title}`,
-            gameId: targetGame.id,
-            gameTitle: targetGame.title,
-            metric: '94.2% Session Completion',
-            trend: '60 FPS WebGL Target',
-            body: 'Zero sandbox frame drops and high level-completion rates following your latest build update. Inspect player drop-off curves and device latency in Analytics.',
-            createdAt: '2026-11-23T20:30:00.000Z',
-            timeAgo: 'Yesterday',
-            actionLabel: 'Inspect Session Analytics',
-            actionUrl: `/developer/analytics/${targetGame.id}`,
-          },
-          {
-            id: 'growth-03',
-            type: 'UPDATE_IMPACT',
-            severity: 'POST_UPDATE_LIFT',
-            title: `Post-Update Growth: Player Retention Lifted by +28%`,
-            gameId: secondGame?.id || targetGame.id,
-            gameTitle: secondGame?.title || targetGame.title,
-            metric: '+28% D1 Retention',
-            trend: '1,420 Replays',
-            body: 'Following the deployment of the latest version update, players are spending an average of 6.4 minutes per session with 0% dropped frame reports and higher in-game ad completion rates.',
-            createdAt: '2026-11-22T15:00:00.000Z',
-            timeAgo: '2 days ago',
-            actionLabel: 'Inspect Game Performance',
-            actionUrl: `/developer/analytics/${secondGame?.id || targetGame.id}`,
-          },
-          {
-            id: 'growth-04',
-            type: 'SESSION_MILESTONE',
-            severity: 'MILESTONE',
-            title: `Milestone Achieved: 1,000+ Verified Player Sessions`,
-            metric: '1,280 Sessions',
-            trend: '0% IVT (Clean Traffic)',
-            body: 'Your studio catalog officially crossed 1,000 verified player sessions with zero invalid traffic deductions. All in-game ad impressions were validated by the anti-bot filter.',
-            createdAt: '2026-11-20T12:00:00.000Z',
-            timeAgo: '4 days ago',
-            actionLabel: 'View Detailed Analytics',
-            actionUrl: '/developer/analytics',
-          },
-        ]
-      : [];
 
     return NextResponse.json({
       success: true,

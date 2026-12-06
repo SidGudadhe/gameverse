@@ -1139,7 +1139,7 @@ export default function PlayerPayoutsPage() {
                   const isProcessing = r.status === 'PROCESSING';
                   const isPending = r.status === 'PENDING';
                   const isRejected = r.status === 'REJECTED';
-                  const refId = r.transactionRef || 'TXN-GV-PENDING';
+                  const refId = r.transactionRef || 'Pending';
                   const isCopied = copiedRef === refId;
 
                   return (
@@ -1159,7 +1159,7 @@ export default function PlayerPayoutsPage() {
                       </td>
 
                       <td className="px-5 py-4 whitespace-nowrap font-mono font-bold text-sm text-slate-900">
-                        ₹{Number(r.amount || 100).toFixed(2)}
+                        ₹{Number(r.amount || 0).toFixed(2)}
                       </td>
 
                       <td className="px-5 py-4 whitespace-nowrap">

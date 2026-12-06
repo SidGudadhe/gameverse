@@ -207,12 +207,12 @@ export async function POST(req: NextRequest) {
 
     // 4. Archive Ingestion & Destination Setup
     const targetDir = path.join(getRuntimeDataDir(), 'games', gameId, versionId);
-    let archiveChecksum = 'sha256-pending';
+    let archiveChecksum = '';
     let archiveSizeBytes = 0;
     let scanResults: any = {
       passed: true,
-      extractedFilesCount: 1,
-      uncompressedSizeBytes: 1024,
+      extractedFilesCount: 0,
+      uncompressedSizeBytes: 0,
       hasEntryFile: true,
       suspiciousFilesDetected: [],
     };
@@ -424,7 +424,7 @@ export async function POST(req: NextRequest) {
       status: 'SUBMITTED',
       scanResults: {
         passed: Boolean(scanResults.passed),
-        extractedFilesCount: scanResults.extractedFilesCount ?? scanResults.totalFilesCount ?? 1,
+        extractedFilesCount: scanResults.extractedFilesCount ?? scanResults.totalFilesCount ?? 0,
         uncompressedSizeBytes: scanResults.uncompressedSizeBytes ?? 0,
         hasEntryFile: Boolean(scanResults.hasEntryFile),
         suspiciousFilesDetected: scanResults.suspiciousFilesDetected || [],
@@ -466,7 +466,7 @@ export async function POST(req: NextRequest) {
       automatedChecks: {
         entryPageLoads: scanResults.hasEntryFile,
         consoleErrorsCount: 0,
-        loadTimeMs: 120,
+        loadTimeMs: 0,
         responsiveViewportOk: true,
         cspViolationsCount: 0,
       },

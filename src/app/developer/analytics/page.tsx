@@ -268,14 +268,14 @@ export default function StudioAnalyticsPage() {
 
           {/* SVG Bar & Sparkline Trend Chart */}
           <div className="h-64 flex items-end gap-2 pt-6 pb-2 border-b border-slate-200">
-            {timeline.length === 0 ? (
+            {timeline.length === 0 || timeline.every((p: any) => p.starts === 0 && p.playMinutes === 0) ? (
               <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs">
                 No telemetry recorded for this timeframe yet
               </div>
             ) : (
               timeline.map((point: any, idx: number) => {
-                const startsHeight = Math.max(Math.round((point.starts / maxStarts) * 160), 8);
-                const minutesHeight = Math.max(Math.round((point.playMinutes / maxMinutes) * 160), 8);
+                const startsHeight = point.starts > 0 ? Math.max(Math.round((point.starts / maxStarts) * 160), 4) : 0;
+                const minutesHeight = point.playMinutes > 0 ? Math.max(Math.round((point.playMinutes / maxMinutes) * 160), 4) : 0;
 
                 return (
                   <div key={idx} className="flex-1 flex flex-col items-center justify-end gap-1 group relative">

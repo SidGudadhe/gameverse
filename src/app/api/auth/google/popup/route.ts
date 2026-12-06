@@ -24,9 +24,9 @@ export async function GET(req: NextRequest) {
     !clientId?.includes('placeholder') &&
     /^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId || '');
 
-  const isProdRuntime = process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true';
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 
-  if (isRealGoogleClientId && process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  if (isRealGoogleClientId && !isTestEnv) {
     const redirectUri = `${origin}/api/auth/google/callback`;
     const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(
       clientId!
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(googleAuthUrl);
   }
 
-  if (isProdRuntime) {
+  if (!isTestEnv) {
     return new NextResponse(
       `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Google Sign-In Unavailable</title></head><body><p>Google OAuth is not configured on this server.</p></body></html>`,
       {

@@ -52,7 +52,7 @@ export default function GameAnalyticsDeepDivePage({
     loadGameData();
   }, [gameId]);
 
-  const targetGame = data?.games?.find((g: any) => g.id === gameId) || data?.games?.[0];
+  const targetGame = data?.games?.find((g: any) => g.id === gameId);
   const summary = data?.summary || {
     totalStarts: 0,
     validSessions: 0,
@@ -110,7 +110,7 @@ export default function GameAnalyticsDeepDivePage({
                 Per-Game Deep Dive
               </span>
               <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                {targetGame?.status || 'PUBLISHED'}
+                {targetGame?.status ? targetGame.status : loading ? 'LOADING' : 'UNKNOWN'}
               </span>
             </div>
             <h1 className="font-heading font-black text-2xl sm:text-3xl text-slate-900 mt-1">

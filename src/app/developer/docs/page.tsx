@@ -593,7 +593,7 @@ GV_SDK.ready();`;
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
               <div className="text-[11px] font-bold text-slate-400 uppercase font-mono">Agreement Version</div>
               <div className="text-sm font-bold text-slate-900 mt-1 font-mono">
-                {agreement?.agreementVersion || 'v1.0-2026'}
+                {agreement?.agreementVersion || 'Not Accepted'}
               </div>
             </div>
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
@@ -601,7 +601,7 @@ GV_SDK.ready();`;
               <div className="text-sm font-bold text-emerald-700 mt-1 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                 <span>
-                  {agreement?.accountStatus || (isStudioMember ? 'ACTIVE' : 'Standard Agreement')}
+                  {agreement?.accountStatus || (isStudioMember ? 'Pending Acceptance' : 'Sign in to view')}
                 </span>
               </div>
             </div>
@@ -611,7 +611,7 @@ GV_SDK.ready();`;
                 {agreement?.acceptedAt
                   ? new Date(agreement.acceptedAt).toLocaleDateString()
                   : isStudioMember
-                  ? 'Onboarding Complete'
+                  ? 'Not accepted yet'
                   : 'Sign in to view studio status'}
               </div>
             </div>

@@ -48,7 +48,7 @@ function createLiveCatalogSubmission(game: Game): AdminQueueItem {
     automatedChecks: {
       entryPageLoads: true,
       consoleErrorsCount: 0,
-      loadTimeMs: 240,
+      loadTimeMs: 0,
       responsiveViewportOk: true,
       cspViolationsCount: 0,
     },
@@ -66,12 +66,12 @@ function createLiveCatalogSubmission(game: Game): AdminQueueItem {
       versionNumber: '1.0.0',
       changelog: 'Published catalog build.',
       entryFile: 'index.html',
-      archiveChecksum: 'verified',
+      archiveChecksum: '',
       archiveSizeBytes: 0,
       status: game.status === 'PUBLISHED' ? 'PUBLISHED' : game.status,
       scanResults: {
         passed: true,
-        extractedFilesCount: 1,
+        extractedFilesCount: 0,
         uncompressedSizeBytes: 0,
         hasEntryFile: true,
         suspiciousFilesDetected: [],

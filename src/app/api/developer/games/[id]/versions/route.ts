@@ -226,7 +226,7 @@ export async function POST(
       automatedChecks: {
         entryPageLoads: scanResult.hasEntryFile,
         consoleErrorsCount: 0,
-        loadTimeMs: 140,
+        loadTimeMs: 0,
         responsiveViewportOk: true,
         cspViolationsCount: 0,
       },

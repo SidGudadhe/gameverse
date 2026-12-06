@@ -28,14 +28,15 @@ export async function GET(req: NextRequest) {
 
     let benchmarkResult = null;
     if (runBenchmark) {
+      const sampleGameId = gvDb.getGames()[0]?.id;
       // Simulate concurrent catalog reads against the indexed in-memory store
       benchmarkResult = await runConcurrencyBenchmark(
         benchmarkRequests,
         benchmarkConcurrency,
         async (i) => {
-          // Alternating lookup between games, categories, and users
-          if (i % 2 === 0) {
-            return gvDb.getGameById('game-cyber-runner');
+          // Alternating lookup between games and categories
+          if (i % 2 === 0 && sampleGameId) {
+            return gvDb.getGameById(sampleGameId);
           } else {
             return gvDb.getCategories();
           }

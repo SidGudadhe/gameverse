@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+export const dynamic = 'force-dynamic';
+
 export interface DeviceGoogleAccount {
   email: string;
   name: string;
@@ -11,11 +13,11 @@ export interface DeviceGoogleAccount {
 
 export async function GET(_req: NextRequest) {
   const accounts: DeviceGoogleAccount[] = [];
-  const isProdRuntime = process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true';
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 
-  // Never invoke local `git config` or OS username commands or leak server identity.
-  // Only expose a deterministic sandbox test account in non-production / Vitest environments.
-  if (!isProdRuntime) {
+  // Never expose hardcoded personal accounts in development or production runtimes.
+  // Only return a deterministic fixture inside automated Vitest suites.
+  if (isTestEnv) {
     const detectedEmail = 'sidprojects96@gmail.com';
     const detectedName = 'Sid Gudadhe';
     accounts.push({

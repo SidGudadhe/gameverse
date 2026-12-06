@@ -862,7 +862,10 @@ class GameVerseDatabase {
             if (!g.playerMode) {
               g.playerMode = 'SINGLEPLAYER';
             }
-            if (!g.gameplayVideoUrl || g.gameplayVideoUrl.includes('commondatastorage.googleapis.com')) {
+            if (
+              typeof g.gameplayVideoUrl === 'string' &&
+              g.gameplayVideoUrl.includes('commondatastorage.googleapis.com')
+            ) {
               g.gameplayVideoUrl = '/videos/preview-neon.mp4';
               g.previewVideoUrl = g.gameplayVideoUrl;
             }

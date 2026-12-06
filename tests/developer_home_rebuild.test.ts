@@ -8,6 +8,7 @@ import { calculateAdRevenue, isInGameAdFormat } from '../src/lib/ads';
 import { POST as submitGame } from '../src/app/api/developer/submit/route';
 import { GET as getNotifications } from '../src/app/api/developer/notifications/route';
 import { GET as getDeveloperGames } from '../src/app/api/developer/games/route';
+import { GET as getDeveloperAnalytics } from '../src/app/api/developer/analytics/route';
 import { PATCH as patchGameSettings } from '../src/app/api/developer/games/[id]/route';
 
 describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams', () => {
@@ -409,6 +410,132 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
       expect(retA.avgEarningPerPlay).toBe(0.3);
       expect(retB.earnings).toBe(100);
       expect(retB.avgEarningPerPlay).toBe(0.2);
+    });
+  });
+
+  describe('8. Zero Fake Data & Authentic Empty Telemetry Guarantees', () => {
+    let cleanDevId: string;
+    let cleanAuthHeader: string;
+
+    beforeEach(async () => {
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      cleanDevId = `usr-dev-clean-${uid}`;
+      const passHash = await hashPassword('CleanDevPass123!');
+      const user = gvDb.createUser({
+        id: cleanDevId,
+        name: 'Clean Studio',
+        email: `clean-${uid}@studio.dev`,
+        passwordHash: passHash,
+        role: 'DEVELOPER',
+        emailVerified: true,
+      });
+      cleanAuthHeader = `Bearer ${generateToken({
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        name: user.name,
+        portal: 'DEVELOPER',
+      })}`;
+    });
+
+    it('returns zero fake admin notices, fake change requests, or fake growth alerts', async () => {
+      const notifEmptyRes = await getNotifications(
+        new NextRequest('http://localhost:3000/api/developer/notifications', {
+          headers: { Authorization: cleanAuthHeader },
+        })
+      );
+      expect(notifEmptyRes.status).toBe(200);
+      const emptyData = await notifEmptyRes.json();
+      expect(emptyData.notices).toEqual([]);
+      expect(emptyData.changeRequests).toEqual([]);
+      expect(emptyData.growth).toEqual([]);
+      expect(emptyData.counts.total).toBe(0);
+
+      // Even after creating a game with 0 plays and 0 submissions, zero synthetic items should appear
+      const cleanSlug = `zero-game-${Date.now()}`;
+      gvDb.createGame({
+        id: `game-${cleanSlug}`,
+        developerId: cleanDevId,
+        developerName: 'Clean Studio',
+        categoryId: 'cat-arcade',
+        categoryName: 'Arcade',
+        slug: cleanSlug,
+        title: 'Fresh Studio Title',
+        shortDescription: 'Fresh title description',
+        status: 'PUBLISHED',
+      });
+
+      const notifWithGameRes = await getNotifications(
+        new NextRequest('http://localhost:3000/api/developer/notifications', {
+          headers: { Authorization: cleanAuthHeader },
+        })
+      );
+      const withGameData = await notifWithGameRes.json();
+      expect(withGameData.notices).toEqual([]);
+      expect(withGameData.changeRequests).toEqual([]);
+      expect(withGameData.growth).toEqual([]);
+      expect(withGameData.counts.total).toBe(0);
+    });
+
+    it('never fabricates playtime, ad earnings, ratings, or 100% organic rates when telemetry/ledger data is absent', async () => {
+      const slug = `raw-telemetry-${Date.now()}`;
+      const g = gvDb.createGame({
+        id: `game-${slug}`,
+        developerId: cleanDevId,
+        developerName: 'Clean Studio',
+        categoryId: 'cat-action',
+        categoryName: 'Action',
+        slug,
+        title: 'Unmonetized Title',
+        shortDescription: 'No financial records yet',
+        status: 'PUBLISHED',
+      });
+      gvDb.updateGame(g.id, { totalPlays: 50 });
+
+      const gamesRes = await getDeveloperGames(
+        new NextRequest('http://localhost:3000/api/developer/games', {
+          headers: { Authorization: cleanAuthHeader },
+        })
+      );
+      expect(gamesRes.status).toBe(200);
+      const gamesData = await gamesRes.json();
+      const target = gamesData.games.find((item: any) => item.id === g.id);
+      expect(target).toBeDefined();
+      expect(target.totalPlayMinutes).toBe(0);
+      expect(target.earnings).toBe(0);
+      expect(target.rating).toBe(0);
+      expect(target.performanceTier).toBe('NEW');
+
+      const analyticsRes = await getDeveloperAnalytics(
+        new NextRequest('http://localhost:3000/api/developer/analytics?timeframe=7d', {
+          headers: { Authorization: cleanAuthHeader },
+        })
+      );
+      expect(analyticsRes.status).toBe(200);
+      const analyticsData = await analyticsRes.json();
+      expect(analyticsData.summary.totalStarts).toBe(0);
+      expect(analyticsData.acquisition.organicPct).toBe(0);
+    });
+
+    it('contains zero legacy fake notice or multiplier literals across hardened routes', () => {
+      const root = process.cwd();
+      const notifSrc = fs.readFileSync(path.join(root, 'src/app/api/developer/notifications/route.ts'), 'utf8');
+      const devGamesSrc = fs.readFileSync(path.join(root, 'src/app/api/developer/games/route.ts'), 'utf8');
+      const adminPerfSrc = fs.readFileSync(path.join(root, 'src/app/api/admin/performance/route.ts'), 'utf8');
+
+      expect(notifSrc).not.toContain('notice-adm-01');
+      expect(notifSrc).not.toContain('cr-live-01');
+      expect(notifSrc).not.toContain('48.5 hrs active playtime');
+      expect(notifSrc).not.toContain('94.2%');
+      expect(notifSrc).not.toContain('1,420 Replays');
+      expect(notifSrc).not.toContain('1,280 Sessions');
+
+      expect(devGamesSrc).not.toContain('* 4.8');
+      expect(devGamesSrc).not.toContain('* 0.048');
+      expect(devGamesSrc).not.toContain('|| 4.5');
+
+      expect(adminPerfSrc).not.toContain('game-cyber-runner');
+      expect(fs.existsSync(path.join(root, 'src/lib/db.ts'))).toBe(false);
     });
   });
 });

@@ -18,6 +18,7 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: '*',
         allow: [
           '/',
+          '/ads.txt',
           '/category',
           '/game',
           '/search',

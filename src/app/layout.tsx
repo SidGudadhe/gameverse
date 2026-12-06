@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import React, { Suspense } from 'react';
+import Script from 'next/script';
 import { cookies } from 'next/headers';
 import './globals.css';
 import Navbar from '@/components/Navbar';
@@ -20,6 +21,9 @@ export const metadata: Metadata = {
     icon: '/logo.jpg',
     shortcut: '/logo.jpg',
     apple: '/logo.jpg',
+  },
+  other: {
+    'google-adsense-account': 'ca-pub-4180668711355763',
   },
 };
 
@@ -48,6 +52,13 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col selection:bg-indigo-500 selection:text-white antialiased">
+        <Script
+          id="google-adsense-script"
+          async
+          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4180668711355763"
+          crossOrigin="anonymous"
+          strategy="beforeInteractive"
+        />
         <AuthProvider initialUser={initialUser}>
           <SidebarProvider>
             <NavigationGuard />

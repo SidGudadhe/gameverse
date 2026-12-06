@@ -152,6 +152,8 @@ export async function GET(req: NextRequest) {
     token,
   });
 
+  const fallbackRedirect = safeJsonForScript(portal === 'DEVELOPER' ? '/developer' : '/');
+
   const responseHtml = `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><title>Google Sign-In Complete</title></head>
@@ -160,10 +162,12 @@ export async function GET(req: NextRequest) {
   <script>
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage(${safeUserPayload}, window.location.origin);
+      setTimeout(function() {
+        window.close();
+      }, 200);
+    } else {
+      window.location.replace(${fallbackRedirect});
     }
-    setTimeout(function() {
-      window.close();
-    }, 200);
   </script>
 </body>
 </html>`;

@@ -86,9 +86,10 @@ export default function CategoryNavChips({
     : '/category';
 
   return (
-    <div className={`flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none ${className}`}>
+    <div className={`w-full max-w-full min-w-0 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none ${className}`}>
       <Link
         href={allGamesHref}
+        prefetch={false}
         className={`flex-shrink-0 flex items-center gap-2 font-semibold text-xs px-4 py-2 rounded-xl transition-all ${
           isAllActive
             ? 'bg-indigo-600 text-white shadow-sm'
@@ -131,6 +132,7 @@ export default function CategoryNavChips({
           <Link
             key={cat.id}
             href={catHref}
+            prefetch={false}
             title={isTopAffinity ? 'Your most-played category' : cat.name}
             className={`relative flex-shrink-0 flex items-center gap-2 font-medium text-xs px-4 py-2 rounded-xl transition-all border ${
               isCatActive

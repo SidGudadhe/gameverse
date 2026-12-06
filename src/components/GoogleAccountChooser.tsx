@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ShieldCheck, CheckCircle2, AlertCircle, X, ExternalLink } from 'lucide-react';
 
 export interface GoogleAccount {
@@ -27,10 +28,15 @@ export default function GoogleAccountChooser({
   isLoading = false,
   portal = 'PLAYER',
 }: GoogleAccountChooserProps) {
+  const [mounted, setMounted] = useState(false);
   const [deviceAccounts, setDeviceAccounts] = useState<GoogleAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Close with Escape when idle
   useEffect(() => {
@@ -63,7 +69,7 @@ export default function GoogleAccountChooser({
             setDeviceAccounts(data.deviceAccounts);
           } else {
             setDeviceAccounts([]);
-            setError('No Google accounts available in sandbox sync. Use the popup option below.');
+            setError('No cached device accounts available. Use the Google Sign-In popup option below or Email & Password.');
           }
           setLoadingAccounts(false);
         })
@@ -75,7 +81,7 @@ export default function GoogleAccountChooser({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !mounted) return null;
 
   const handleCardClick = async (account: GoogleAccount) => {
     setSelectedEmail(account.email);
@@ -105,12 +111,12 @@ export default function GoogleAccountChooser({
     }
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="google-sync-title"
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/50 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget && !selectedEmail && !isLoading) {
           onClose();
@@ -249,6 +255,7 @@ export default function GoogleAccountChooser({
           To continue, Google will share your verified name, email address, and avatar with GameVerse.
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

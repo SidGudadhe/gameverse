@@ -102,8 +102,8 @@ export default function AdaptiveRecommendations({
   return (
     <section className="space-y-6 pt-4 pb-2">
       {/* Header & Quick Mood Filters */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5 min-w-0">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="flex h-2 w-2 rounded-full bg-indigo-600" />
             <span className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider">
@@ -119,7 +119,7 @@ export default function AdaptiveRecommendations({
         </div>
 
         {/* Affinity-Sorted Mood Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+        <div className="w-full md:w-auto max-w-full min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           {orderedMoodButtons.map((btn, idx) => {
             const isSelected = activeMood === btn.key;
             // First non-ALL button with high affinity gets a subtle "top pick" ring

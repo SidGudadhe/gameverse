@@ -178,13 +178,13 @@ function SearchContent() {
       ) : (
         /* Ultra-Compact Smart Fallback & Engaging Recommendations when Zero Matches Found */
         <div className="space-y-4 py-1">
-          <div className="bg-gradient-to-r from-indigo-50/70 via-slate-50 to-white border border-indigo-200/90 rounded-xl px-4 py-2.5 shadow-2xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 truncate">
+          <div className="bg-gradient-to-r from-indigo-50/70 via-slate-50 to-white border border-indigo-200/90 rounded-xl px-4 py-2.5 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
               <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
                 <Compass className="w-4 h-4" />
               </div>
-              <div className="truncate">
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center flex-wrap gap-2">
                   <h2 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
                     This Game is Not Available Yet
                   </h2>
@@ -194,7 +194,7 @@ function SearchContent() {
                     </span>
                   )}
                 </div>
-                <p className="text-slate-500 text-[11px] truncate mt-0.5">
+                <p className="text-slate-500 text-[11px] leading-relaxed mt-0.5 break-words">
                   We searched the entire catalog for "{query || 'this title'}", but it's not available on GameVerse yet. Would you like to play these top-rated and similar popular games instead?
                 </p>
               </div>

@@ -207,6 +207,8 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
           <img
             src={config.imageUrl}
             alt={config.headline}
+            loading="lazy"
+            decoding="async"
             onError={(e) => {
               const img = e.currentTarget;
               if (!img.dataset.fallbackApplied) {
@@ -262,11 +264,13 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
       >
         {renderAdChoicesHeader()}
 
-        <div className="p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+        <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
             <img
               src={config.imageUrl}
               alt=""
+              loading="lazy"
+              decoding="async"
               onError={(e) => {
                 const img = e.currentTarget;
                 if (!img.dataset.fallbackApplied) {
@@ -274,9 +278,9 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
                   img.src = '/images/placeholders/thumb.png';
                 }
               }}
-              className="w-16 h-16 rounded-xl object-cover border border-slate-700/80 shadow-sm shrink-0"
+              className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl object-cover border border-slate-700/80 shadow-sm shrink-0"
             />
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="bg-cyan-500/20 text-cyan-300 font-bold text-[10px] px-2 py-0.5 rounded-full border border-cyan-500/30 uppercase tracking-wide">
                   Sponsored Partner
@@ -287,10 +291,10 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
                   </span>
                 )}
               </div>
-              <h4 className="font-heading font-black text-white text-base mt-1">
+              <h4 className="font-heading font-black text-white text-sm sm:text-base mt-1 leading-snug break-words">
                 {config.headline}
               </h4>
-              <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">
+              <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 sm:line-clamp-1">
                 {config.subtext}
               </p>
             </div>
@@ -323,6 +327,8 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
             <img
               src={config.imageUrl}
               alt=""
+              loading="lazy"
+              decoding="async"
               onError={(e) => {
                 const img = e.currentTarget;
                 if (!img.dataset.fallbackApplied) {
@@ -332,7 +338,7 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
               }}
               className="w-full h-full object-cover"
             />
-            <div className="absolute bottom-2 left-2 bg-black/70 text-[9px] font-sans text-white/90 px-2 py-0.5 rounded backdrop-blur-xs">
+            <div className="absolute bottom-2 left-2 bg-black/80 text-[9px] font-sans text-white/90 px-2 py-0.5 rounded">
               {config.dimensions}
             </div>
           </div>
@@ -368,13 +374,15 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
     >
       {renderAdChoicesHeader()}
 
-      <div className={`${isCompactBanner ? 'p-2 sm:p-2.5 gap-2' : 'p-3.5 sm:p-4 gap-3'} flex flex-col sm:flex-row items-center justify-between relative z-10`}>
+      <div className={`${isCompactBanner ? 'p-2.5 gap-2.5' : 'p-3.5 sm:p-4 gap-3'} flex flex-col sm:flex-row items-stretch sm:items-center justify-between relative z-10`}>
         {/* Left: Product Artwork & Copy */}
-        <div className={`flex items-center ${isCompactBanner ? 'gap-2.5' : 'gap-3.5'} truncate`}>
+        <div className={`flex items-center ${isCompactBanner ? 'gap-2.5' : 'gap-3'} min-w-0 flex-1 w-full`}>
           <div className={`hidden sm:block ${isCompactBanner ? 'w-8 h-8 rounded-lg' : 'w-12 h-12 rounded-xl'} overflow-hidden bg-slate-800 shrink-0 border border-slate-700`}>
             <img
               src={config.imageUrl}
               alt=""
+              loading="lazy"
+              decoding="async"
               onError={(e) => {
                 const img = e.currentTarget;
                 if (!img.dataset.fallbackApplied) {
@@ -386,9 +394,9 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
             />
           </div>
 
-          <div className="truncate text-left">
-            <div className="flex items-center gap-2">
-              <span className={`font-heading font-bold ${isCompactBanner ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'} text-white truncate`}>
+          <div className="min-w-0 flex-1 text-left">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`font-heading font-bold ${isCompactBanner ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'} text-white line-clamp-2 sm:truncate`}>
                 {config.headline}
               </span>
               {config.badge && (
@@ -397,7 +405,7 @@ export default function WebAdBanner({ placement, className = '' }: WebAdBannerPr
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+            <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2 sm:truncate">
               {config.subtext}
             </p>
           </div>

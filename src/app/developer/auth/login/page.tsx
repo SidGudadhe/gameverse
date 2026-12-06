@@ -95,7 +95,7 @@ export default function DeveloperLoginPage() {
         </div>
       )}
 
-      <div className="w-full max-w-md space-y-6 bg-white p-8 rounded-3xl border border-slate-200 shadow-xl relative overflow-hidden">
+      <div className="w-full max-w-md space-y-6 bg-white p-5 sm:p-8 rounded-3xl border border-slate-200 shadow-xl relative overflow-hidden">
         <div className="text-center space-y-2">
           <DeveloperLogo size="xl" className="mx-auto mb-2" />
           <div className="flex items-center justify-center gap-1.5 pt-1">
@@ -126,11 +126,12 @@ export default function DeveloperLoginPage() {
             }}
           />
 
-          <div className="relative flex items-center justify-center my-4">
-            <div className="border-t border-slate-200 w-full" />
-            <span className="bg-white px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider relative z-10">
+          <div className="flex items-center gap-3 my-4">
+            <div className="flex-1 border-t border-slate-200" />
+            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider shrink-0 whitespace-nowrap">
               Or sign in with Studio Email
             </span>
+            <div className="flex-1 border-t border-slate-200" />
           </div>
         </div>
 

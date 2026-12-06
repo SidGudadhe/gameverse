@@ -70,25 +70,25 @@ export default function FooterLegal() {
         <div className="flex flex-wrap items-center justify-center gap-6">
           {isDevPortal ? (
             <>
-              <Link href="/developer/terms" className="hover:text-slate-900 transition-colors">
+              <Link href="/developer/terms" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Developer Terms
               </Link>
-              <Link href="/developer/agreement" className="hover:text-slate-900 transition-colors">
+              <Link href="/developer/agreement" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Creator Agreement
               </Link>
-              <Link href="/developer/privacy" className="hover:text-slate-900 transition-colors">
+              <Link href="/developer/privacy" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Studio Privacy
               </Link>
-              <Link href="/developer/docs" className="hover:text-slate-900 transition-colors">
+              <Link href="/developer/docs" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Docs & SDK
               </Link>
             </>
           ) : (
             <>
-              <Link href="/privacy" className="hover:text-slate-900 transition-colors">
+              <Link href="/privacy" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Privacy Policy
               </Link>
-              <Link href="/terms" className="hover:text-slate-900 transition-colors">
+              <Link href="/terms" prefetch={false} className="hover:text-slate-900 transition-colors">
                 Terms of Service
               </Link>
             </>

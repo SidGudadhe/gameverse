@@ -97,15 +97,24 @@ export default function GoogleSignIn({
     [setSession, onSuccess, onError, portal]
   );
 
-  // Initialize official Google Identity Services only when a real client ID is configured
+  // Dynamically load & initialize official Google Identity Services only when a real client ID is configured
   useEffect(() => {
-    if (!isRealGoogleClientId) {
+    if (!isRealGoogleClientId || typeof window === 'undefined') {
       setGsiLoaded(false);
       return;
     }
 
-    let checkInterval: NodeJS.Timeout | null = null;
+    let checkInterval: ReturnType<typeof setInterval> | null = null;
     let attempts = 0;
+
+    const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
+    if (!document.querySelector(`script[src="${GSI_SCRIPT_SRC}"]`)) {
+      const script = document.createElement('script');
+      script.src = GSI_SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
 
     const initGsi = () => {
       if (typeof window === 'undefined' || !window.google?.accounts?.id) {
@@ -123,6 +132,8 @@ export default function GoogleSignIn({
 
         if (buttonContainerRef.current) {
           buttonContainerRef.current.innerHTML = '';
+          const containerWidth = buttonContainerRef.current.offsetWidth || 320;
+          const buttonWidth = Math.min(Math.max(containerWidth, 220), 400);
           window.google.accounts.id.renderButton(buttonContainerRef.current, {
             type: 'standard',
             theme: 'outline',
@@ -130,7 +141,7 @@ export default function GoogleSignIn({
             text: mode === 'SIGNUP' ? 'signup_with' : 'signin_with',
             shape: 'rectangular',
             logo_alignment: 'left',
-            width: '100%',
+            width: buttonWidth,
           });
         }
 
@@ -157,7 +168,7 @@ export default function GoogleSignIn({
     if (!initGsi()) {
       checkInterval = setInterval(() => {
         attempts++;
-        if (initGsi() || attempts >= 20) {
+        if (initGsi() || attempts >= 25) {
           if (checkInterval) clearInterval(checkInterval);
         }
       }, 150);
@@ -243,6 +254,10 @@ export default function GoogleSignIn({
       } else {
         popup.focus();
       }
+    } else if (process.env.NODE_ENV === 'production') {
+      const msg = 'Google Sign-In is not configured for this domain yet. Please sign in with Email & Password below.';
+      setErrorMsg(msg);
+      onError?.(msg);
     } else {
       setShowFallbackChooser(true);
     }

@@ -119,6 +119,7 @@ export default function GamerSidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={false}
                   onClick={(e) => handleNavClick(e, item)}
                   title={item.label}
                   className={`group relative flex items-center rounded-xl transition-all ${
@@ -197,6 +198,7 @@ export default function GamerSidebar() {
                   <Link
                     key={genre.href}
                     href={genre.href}
+                    prefetch={false}
                     className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition-colors ${
                       isGenreActive
                         ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200'
@@ -237,10 +239,10 @@ export default function GamerSidebar() {
           ========================================================================= */}
       {isMobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden">
-          {/* Backdrop Blur */}
+          {/* Backdrop */}
           <div
             onClick={closeMobile}
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs transition-opacity animate-fade-in"
+            className="fixed inset-0 bg-slate-950/60 transition-opacity animate-fade-in"
           />
 
           {/* Drawer Panel */}
@@ -277,6 +279,7 @@ export default function GamerSidebar() {
                     <Link
                       key={`mob-${item.href}`}
                       href={item.href}
+                      prefetch={false}
                       onClick={(e) => handleNavClick(e, item)}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs transition-colors ${
                         isActive
@@ -323,6 +326,7 @@ export default function GamerSidebar() {
                     <Link
                       key={`mob-genre-${genre.href}`}
                       href={genre.href}
+                      prefetch={false}
                       onClick={closeMobile}
                       className="flex items-center gap-3 px-3 py-2 rounded-xl text-xs text-slate-700 hover:bg-slate-50 transition-colors"
                     >

@@ -89,6 +89,7 @@ export default function GameCard({ game }: GameCardProps) {
             isVideoPlaying ? 'opacity-0 scale-100' : 'opacity-100 group-hover:scale-105'
           }`}
           loading="lazy"
+          decoding="async"
         />
 
         {/* 30-50s Gameplay Video Preview (GameVerse Catalog Feature) */}

@@ -19,8 +19,33 @@ export async function GET(req: NextRequest) {
   const dbUser = gvDb.findUserById(user!.userId);
 
   if (!dbUser) {
+    // Allow cryptographically verified portal tokens cleanly across stateless/serverless instances
+    const tokenAllowed = isTokenAllowedForContext(
+      user!,
+      portalContext,
+      req.nextUrl?.pathname || '/api/auth/me'
+    );
+    if (!tokenAllowed) {
+      return withNoStore(
+        NextResponse.json(
+          { success: false, error: `Unauthorized: ${portalContext} portal session required.` },
+          { status: 401 }
+        )
+      );
+    }
+
     return withNoStore(
-      NextResponse.json({ success: false, error: 'User not found.' }, { status: 404 })
+      NextResponse.json({
+        success: true,
+        user: {
+          id: user!.userId,
+          email: user!.email,
+          name: user!.name,
+          role: user!.role,
+          emailVerified: true,
+          twoFactorEnabled: false,
+        },
+      })
     );
   }
 

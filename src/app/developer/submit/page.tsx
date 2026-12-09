@@ -96,7 +96,7 @@ function resolveServerErrorField(message: string): SubmitFieldKey | null {
 }
 
 export default function GameSubmitPage() {
-  const { user, setSession } = useAuth();
+  const { user, setSession, refreshUser } = useAuth();
   // Build & File state
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -104,6 +104,7 @@ export default function GameSubmitPage() {
   const [uploadStage, setUploadStage] = useState<'IDLE' | 'SESSION' | 'UPLOADING' | 'SCANNING' | 'COMPLETE' | 'FAILED'>('IDLE');
   const [uploadSessionId, setUploadSessionId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadErrorKind, setUploadErrorKind] = useState<'AUTH' | 'SCAN' | 'ERROR'>('SCAN');
   const [scanResult, setScanResult] = useState<any>(null);
   const [tempUploadId, setTempUploadId] = useState<string | null>(null);
 
@@ -144,6 +145,7 @@ export default function GameSubmitPage() {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<SubmitFieldKey, string>>>({});
   const [activeErrorField, setActiveErrorField] = useState<SubmitFieldKey | null>(null);
   const [agreementRequiredError, setAgreementRequiredError] = useState(false);
+  const [submitAuthRequired, setSubmitAuthRequired] = useState(false);
   const [showAgreementModal, setShowAgreementModal] = useState(false);
   const [modalAgreedToTerms, setModalAgreedToTerms] = useState(false);
   const [agreeingSubmitting, setAgreeingSubmitting] = useState(false);
@@ -160,7 +162,13 @@ export default function GameSubmitPage() {
   // Load existing draft and catalog status on mount
   React.useEffect(() => {
     fetch('/api/developer/games')
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (r.status === 401 || r.status === 403) {
+          refreshUser?.();
+          throw new Error('unauthorized');
+        }
+        return r.json().catch(() => ({}));
+      })
       .then((data) => {
         const games = data.games || data.data || [];
         setStatusGames(games);
@@ -320,6 +328,26 @@ export default function GameSubmitPage() {
     }
   };
 
+  const handleUploadFailure = (
+    status: number,
+    data: { error?: string; scanResult?: any } | null | undefined,
+    fallbackMessage: string
+  ) => {
+    setUploadStage('FAILED');
+    if (status === 401 || status === 403) {
+      refreshUser?.();
+      setUploadErrorKind('AUTH');
+      setUploadError(
+        data?.error ||
+          'Your developer session is missing or expired. Please sign in to Studio and retry uploading your build.'
+      );
+      return;
+    }
+    setUploadErrorKind(data?.scanResult ? 'SCAN' : 'ERROR');
+    setUploadError(data?.error || fallbackMessage);
+    if (data?.scanResult) setScanResult(data.scanResult);
+  };
+
   // Real Presigned Direct Upload & Security Scanning Pipeline
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
@@ -328,6 +356,7 @@ export default function GameSubmitPage() {
     setFile(selected);
     setUploading(true);
     setUploadError(null);
+    setUploadErrorKind('SCAN');
     setScanResult(null);
     setUploadProgress(0);
     setUploadStage('SESSION');
@@ -344,7 +373,11 @@ export default function GameSubmitPage() {
         }),
       });
 
-      const sessionData = await sessionRes.json();
+      const sessionData = await sessionRes.json().catch(() => ({}));
+      if (sessionRes.status === 401 || sessionRes.status === 403) {
+        handleUploadFailure(sessionRes.status, sessionData, 'Unauthorized: Authentication required.');
+        return;
+      }
       if (!sessionRes.ok) {
         throw new Error(sessionData.error || 'Failed to initialize upload session.');
       }
@@ -396,11 +429,9 @@ export default function GameSubmitPage() {
         }),
       });
 
-      const processData = await processRes.json();
+      const processData = await processRes.json().catch(() => ({}));
       if (!processRes.ok) {
-        setUploadStage('FAILED');
-        setUploadError(processData.error || 'Security verification failed.');
-        if (processData.scanResult) setScanResult(processData.scanResult);
+        handleUploadFailure(processRes.status, processData, 'Security verification failed.');
       } else {
         setUploadStage('COMPLETE');
         setTempUploadId('');
@@ -416,11 +447,9 @@ export default function GameSubmitPage() {
           method: 'POST',
           body: formData,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          setUploadStage('FAILED');
-          setUploadError(data.error || 'Upload failed security scan.');
-          if (data.scanResult) setScanResult(data.scanResult);
+          handleUploadFailure(res.status, data, 'Upload failed security scan.');
         } else {
           setUploadStage('COMPLETE');
           setScanResult(data.scanResult);
@@ -428,6 +457,7 @@ export default function GameSubmitPage() {
         }
       } catch {
         setUploadStage('FAILED');
+        setUploadErrorKind('ERROR');
         setUploadError('Upload connection error. Please check your archive and retry.');
       }
     } finally {
@@ -463,8 +493,13 @@ export default function GameSubmitPage() {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        refreshUser?.();
+        setVideoUploadError(
+          data.error || 'Developer session expired. Please sign in to Studio before uploading gameplay video.'
+        );
+      } else if (!res.ok) {
         setVideoUploadError(data.error || 'Failed to upload gameplay video.');
       } else {
         setGameplayVideoUrl(data.videoUrl);
@@ -594,6 +629,7 @@ export default function GameSubmitPage() {
   const executeSubmission = async () => {
     setSubmitting(true);
     setSubmitError(null);
+    setSubmitAuthRequired(false);
     setAgreementRequiredError(false);
 
     try {
@@ -636,9 +672,19 @@ export default function GameSubmitPage() {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const rawMsg = String(data.error || 'Failed to submit game build.');
+        if (res.status === 401) {
+          refreshUser?.();
+          setSubmitAuthRequired(true);
+          setActiveErrorField(null);
+          setSubmitError(
+            rawMsg ||
+              'Your developer session is missing or expired. Please sign in to Studio and retry submitting your build.'
+          );
+          return;
+        }
         const isAgreementMissing =
           data.code === 'AGREEMENT_REQUIRED' ||
           (res.status === 403 && /creator agreement/i.test(rawMsg));
@@ -678,6 +724,7 @@ export default function GameSubmitPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
+    setSubmitAuthRequired(false);
     setFieldErrors({});
     setActiveErrorField(null);
     setAgreementRequiredError(false);
@@ -1177,19 +1224,36 @@ export default function GameSubmitPage() {
             )}
 
             {uploadError && (
-              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-3">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
-                <div className="space-y-1">
-                  <p className="font-bold">Security Scan Rejected Archive</p>
-                  <p>{uploadError}</p>
-                  {scanResult?.scanErrors && scanResult.scanErrors.length > 0 && (
-                    <ul className="list-disc pl-4 mt-1 space-y-0.5 text-rose-700">
-                      {scanResult.scanErrors.map((err: string, i: number) => (
-                        <li key={i}>{err}</li>
-                      ))}
-                    </ul>
-                  )}
+              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
+                  <div className="space-y-1">
+                    <p className="font-bold">
+                      {uploadErrorKind === 'AUTH'
+                        ? 'Developer Sign-In Required'
+                        : uploadErrorKind === 'ERROR'
+                        ? 'Upload Interrupted'
+                        : 'Security Scan Rejected Archive'}
+                    </p>
+                    <p>{uploadError}</p>
+                    {scanResult?.scanErrors && scanResult.scanErrors.length > 0 && (
+                      <ul className="list-disc pl-4 mt-1 space-y-0.5 text-rose-700">
+                        {scanResult.scanErrors.map((err: string, i: number) => (
+                          <li key={i}>{err}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
+                {uploadErrorKind === 'AUTH' && (
+                  <Link
+                    href="/developer/auth/login"
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-xs transition-all shrink-0 self-end sm:self-center inline-flex items-center gap-1.5"
+                  >
+                    <span>Sign In to Studio</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
               </div>
             )}
 
@@ -1939,13 +2003,25 @@ export default function GameSubmitPage() {
               <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-600" />
               <div className="space-y-1">
                 <p className="font-bold text-sm text-rose-950">
-                  {agreementRequiredError ? 'Creator Agreement Required' : 'Submission Incomplete'}
+                  {submitAuthRequired
+                    ? 'Developer Sign-In Required'
+                    : agreementRequiredError
+                    ? 'Creator Agreement Required'
+                    : 'Submission Incomplete'}
                 </p>
                 <p className="text-xs text-rose-800 leading-relaxed">{submitError}</p>
               </div>
             </div>
 
-            {agreementRequiredError ? (
+            {submitAuthRequired ? (
+              <Link
+                href="/developer/auth/login"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-xs transition-all shrink-0 self-end sm:self-center inline-flex items-center gap-1.5"
+              >
+                <span>Sign In to Studio</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            ) : agreementRequiredError ? (
               <button
                 type="button"
                 onClick={() => {

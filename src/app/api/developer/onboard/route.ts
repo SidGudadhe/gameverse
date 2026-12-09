@@ -70,14 +70,18 @@ export async function POST(req: NextRequest) {
       ipAddress: ip,
     });
 
-    // 5. Generate fresh JWT token with DEVELOPER role
+    // 5. Generate fresh JWT token with DEVELOPER role while preserving the user's real tokenVersion
+    const targetRole =
+      activeUser?.role === 'ADMIN' || activeUser?.role === 'SUPER_ADMIN'
+        ? activeUser.role
+        : 'DEVELOPER';
     const token = generateToken({
       userId: activeUser ? activeUser.id : user!.userId,
       email: activeUser ? activeUser.email : user!.email,
-      role: 'DEVELOPER',
+      role: targetRole,
       portal: 'DEVELOPER',
       name: activeUser ? activeUser.name : user!.name,
-      tokenVersion: activeUser?.tokenVersion ?? 1,
+      tokenVersion: activeUser?.tokenVersion ?? user!.tokenVersion ?? 0,
     });
 
     const response = NextResponse.json({

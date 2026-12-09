@@ -3,9 +3,11 @@ import { NextRequest } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { gvDb } from '../src/lib/database';
-import { generateToken, hashPassword } from '../src/lib/auth';
+import { generateToken, verifyToken, hashPassword } from '../src/lib/auth';
 import { calculateAdRevenue, isInGameAdFormat } from '../src/lib/ads';
 import { POST as submitGame } from '../src/app/api/developer/submit/route';
+import { POST as onboardDeveloper } from '../src/app/api/developer/onboard/route';
+import { GET as getAuthMe } from '../src/app/api/auth/me/route';
 import { GET as getNotifications } from '../src/app/api/developer/notifications/route';
 import { GET as getDeveloperGames } from '../src/app/api/developer/games/route';
 import { GET as getDeveloperAnalytics } from '../src/app/api/developer/analytics/route';
@@ -610,6 +612,145 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
       expect(submitContent).toContain('handleAcceptAgreementAndSubmit');
       expect(submitContent).toContain('<CreatorAgreementTerms');
       expect(submitContent).not.toContain('Please visit /developer/onboard');
+    });
+  });
+
+  describe('11. Serverless Auth Persistence Across Onboarding & Upload', () => {
+    it('preserves tokenVersion 0 during /api/developer/onboard when container has no dbUser in memory', async () => {
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const ghostId = `usr-dev-ghost-${uid}`;
+      const ghostEmail = `ghost-${uid}@studio.dev`;
+      const ghostToken = generateToken({
+        userId: ghostId,
+        email: ghostEmail,
+        role: 'DEVELOPER',
+        name: 'Ghost Studio',
+        portal: 'DEVELOPER',
+        tokenVersion: 0,
+      });
+
+      const onboardRes = await onboardDeveloper(
+        new NextRequest('http://localhost:3000/api/developer/onboard', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${ghostToken}`,
+          },
+          body: JSON.stringify({
+            agreementVersion: 'v1.0-2026',
+            studioName: 'Ghost Studio',
+          }),
+        })
+      );
+
+      expect(onboardRes.status).toBe(200);
+      const mintedCookie =
+        onboardRes.cookies.get('gameverse_developer_session')?.value ||
+        onboardRes.headers
+          .get('set-cookie')
+          ?.match(/gameverse_developer_session=([^;]+)/)?.[1];
+      expect(mintedCookie).toBeTruthy();
+
+      const decoded = verifyToken(mintedCookie!);
+      expect(decoded).not.toBeNull();
+      expect(decoded?.tokenVersion).toBe(0);
+
+      // Simulate routing next request back to the original container holding dbUser at tokenVersion 0
+      gvDb.createUser({
+        id: ghostId,
+        name: 'Ghost Studio',
+        email: ghostEmail,
+        passwordHash: await hashPassword('GhostPass123!'),
+        role: 'DEVELOPER',
+        emailVerified: true,
+      });
+
+      const gamesRes = await getDeveloperGames(
+        new NextRequest('http://localhost:3000/api/developer/games', {
+          headers: {
+            Cookie: `gameverse_developer_session=${mintedCookie}`,
+          },
+        })
+      );
+      expect(gamesRes.status).toBe(200);
+    });
+
+    it('keeps cold serverless /api/auth/me?portal=DEVELOPER signed in (200) while rejecting erased accounts (401) and wrong roles (403)', async () => {
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const coldId = `usr-dev-cold-${uid}`;
+      const coldToken = generateToken({
+        userId: coldId,
+        email: `cold-${uid}@studio.dev`,
+        role: 'DEVELOPER',
+        name: 'Cold Container Studio',
+        portal: 'DEVELOPER',
+        tokenVersion: 0,
+      });
+
+      const meRes = await getAuthMe(
+        new NextRequest('http://localhost:3000/api/auth/me?portal=DEVELOPER', {
+          headers: {
+            Cookie: `gameverse_developer_session=${coldToken}`,
+          },
+        })
+      );
+      expect(meRes.status).toBe(200);
+      const meData = await meRes.json();
+      expect(meData.user?.id).toBe(coldId);
+      expect(meData.user?.role).toBe('DEVELOPER');
+
+      const playerColdToken = generateToken({
+        userId: `usr-plr-cold-${uid}`,
+        email: `player-${uid}@gameverse.local`,
+        role: 'PLAYER',
+        name: 'Cold Player',
+        portal: 'PLAYER',
+        tokenVersion: 0,
+      });
+      const wrongRoleRes = await getAuthMe(
+        new NextRequest('http://localhost:3000/api/auth/me?portal=DEVELOPER', {
+          headers: {
+            Authorization: `Bearer ${playerColdToken}`,
+          },
+        })
+      );
+      expect(wrongRoleRes.status).toBe(403);
+
+      const erasedId = `usr-dev-erased-${uid}`;
+      const erasedUser = gvDb.createUser({
+        id: erasedId,
+        name: 'Erased Dev',
+        email: `erased-${uid}@deleted.invalid`,
+        passwordHash: 'ERASED_ACCOUNT_DEACTIVATED',
+        role: 'DEVELOPER',
+        emailVerified: false,
+      });
+      const erasedToken = generateToken({
+        userId: erasedUser.id,
+        email: erasedUser.email,
+        role: 'DEVELOPER',
+        name: erasedUser.name,
+        portal: 'DEVELOPER',
+        tokenVersion: 0,
+      });
+      const erasedRes = await getAuthMe(
+        new NextRequest('http://localhost:3000/api/auth/me?portal=DEVELOPER', {
+          headers: {
+            Authorization: `Bearer ${erasedToken}`,
+          },
+        })
+      );
+      expect(erasedRes.status).toBe(401);
+    });
+
+    it('renders Developer Sign-In Required instead of Security Scan Rejected Archive on 401/403 upload responses', () => {
+      const latestSubmitContent = fs.readFileSync(submitPagePath, 'utf8');
+      expect(latestSubmitContent).toContain('uploadErrorKind');
+      expect(latestSubmitContent).toContain('handleUploadFailure');
+      expect(latestSubmitContent).toContain('submitAuthRequired');
+      expect(latestSubmitContent).toContain('Developer Sign-In Required');
+      expect(latestSubmitContent).toContain('/developer/auth/login');
+      expect(latestSubmitContent).toContain('Sign In to Studio');
     });
   });
 });

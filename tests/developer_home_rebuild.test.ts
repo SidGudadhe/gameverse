@@ -538,4 +538,19 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
       expect(fs.existsSync(path.join(root, 'src/lib/db.ts'))).toBe(false);
     });
   });
+
+  describe('9. AdSense Sites Table Pattern for Developer Home Notification Box', () => {
+    it('renders Filters toolbar, 5-column data table, AdSense timestamp formatter, and Go to page / Show rows pagination bar', () => {
+      expect(devContent).toContain('Filters:');
+      expect(devContent).toContain('Notification / Game');
+      expect(devContent).toContain('Details / Feedback');
+      expect(devContent).toContain('Last updated');
+      expect(devContent).toContain('formatAdSenseTimestamp');
+      expect(devContent).toContain('Go to page:');
+      expect(devContent).toContain('Show rows');
+      expect(devContent).toContain('0 - 0 of 0');
+      expect(devContent).toContain('All Updates Reviewed');
+      expect(devContent).toContain('No Matching Updates');
+    });
+  });
 });

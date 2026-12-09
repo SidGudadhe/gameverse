@@ -21,6 +21,7 @@ import {
   TrendingUp,
   Award,
   Layers,
+  ChevronLeft,
   ChevronRight,
   Eye,
   Building,
@@ -33,11 +34,43 @@ import {
   Info,
   Sliders,
   Filter,
+  Search,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
+
+function formatAdSenseTimestamp(
+  isoDate?: string,
+  fallbackLabel?: string
+): { dateLabel: string; timeLabel: string } {
+  if (!isoDate) {
+    return { dateLabel: fallbackLabel || '—', timeLabel: '—' };
+  }
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) {
+    return { dateLabel: fallbackLabel || '—', timeLabel: '—' };
+  }
+  const dateLabel = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(parsed);
+  const timePart = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(parsed);
+  const tzParts = new Intl.DateTimeFormat('en-US', {
+    timeZoneName: 'short',
+  }).formatToParts(parsed);
+  const tzName = tzParts.find((part) => part.type === 'timeZoneName')?.value || 'Local';
+  return {
+    dateLabel,
+    timeLabel: `${timePart} | ${tzName}`,
+  };
+}
 
 export default function DeveloperPage() {
   const { user, isAuthenticated, role } = useAuth();
@@ -54,6 +87,10 @@ export default function DeveloperPage() {
     growth: [],
   });
   const [activeTab, setActiveTab] = useState<'ALL' | 'NOTICES' | 'CHANGE_REQUESTS' | 'GROWTH'>('ALL');
+  const [filterQuery, setFilterQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [pageInput, setPageInput] = useState('1');
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [readableNotice, setReadableNotice] = useState<any>(null);
   const [completingCrId, setCompletingCrId] = useState<string | null>(null);
@@ -183,6 +220,84 @@ export default function DeveloperPage() {
     const allGrowth = (notificationsData.growth || []).filter((g) => !dismissedIds.has(g.id));
 
     const totalActiveNotifications = allNotices.length + allChangeRequests.length + allGrowth.length;
+
+    const normalizedQuery = filterQuery.trim().toLowerCase();
+    const matchesQuery = (parts: Array<string | undefined | null>) => {
+      if (!normalizedQuery) return true;
+      return parts.some((part) => (part || '').toLowerCase().includes(normalizedQuery));
+    };
+
+    type UnifiedNotificationRow =
+      | { kind: 'NOTICE'; sortMs: number; notice: any }
+      | { kind: 'CHANGE_REQUEST'; sortMs: number; cr: any }
+      | { kind: 'GROWTH'; sortMs: number; growth: any };
+
+    const getSortMs = (iso?: string) => {
+      if (!iso) return 0;
+      const t = new Date(iso).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+
+    const rawRows: UnifiedNotificationRow[] = [
+      ...(activeTab === 'ALL' || activeTab === 'NOTICES'
+        ? allNotices
+            .filter((n) => matchesQuery([n.title, n.body, n.author, 'Official Admin Notice']))
+            .map((notice) => ({
+              kind: 'NOTICE' as const,
+              sortMs: getSortMs(notice.createdAt),
+              notice,
+            }))
+        : []),
+      ...(activeTab === 'ALL' || activeTab === 'CHANGE_REQUESTS'
+        ? allChangeRequests
+            .filter((cr) =>
+              matchesQuery([
+                cr.title,
+                cr.gameTitle,
+                cr.adminNote,
+                cr.severity,
+                cr.reviewedBy,
+                'Change / Update Request',
+              ])
+            )
+            .map((cr) => ({
+              kind: 'CHANGE_REQUEST' as const,
+              sortMs: getSortMs(cr.createdAt),
+              cr,
+            }))
+        : []),
+      ...(activeTab === 'ALL' || activeTab === 'GROWTH'
+        ? allGrowth
+            .filter((g) =>
+              matchesQuery([g.title, g.gameTitle, g.body, g.metric, g.trend, g.severity, 'Growth Notifications'])
+            )
+            .map((growth) => ({
+              kind: 'GROWTH' as const,
+              sortMs: getSortMs(growth.createdAt),
+              growth,
+            }))
+        : []),
+    ];
+
+    rawRows.sort((a, b) => b.sortMs - a.sortMs);
+
+    const totalFilteredRows = rawRows.length;
+    const totalPages = Math.max(1, Math.ceil(totalFilteredRows / rowsPerPage));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    const pageStart = totalFilteredRows === 0 ? 0 : (safePage - 1) * rowsPerPage;
+    const pageEnd = Math.min(totalFilteredRows, pageStart + rowsPerPage);
+    const pagedRows = rawRows.slice(pageStart, pageEnd);
+
+    const commitPageInput = (raw: string) => {
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed) && parsed >= 1) {
+        const clamped = Math.min(parsed, totalPages);
+        setCurrentPage(clamped);
+        setPageInput(String(clamped));
+      } else {
+        setPageInput(String(safePage));
+      }
+    };
 
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 animate-fade-in">
@@ -370,433 +485,557 @@ export default function DeveloperPage() {
         </div>
 
         {/* =========================================================================
-            SECTION 2: ADMIN ACTIONS, NOTIFICATIONS & ACTIVITY STREAMS
+            SECTION 2: NOTIFICATIONS & ACTIVITY TABLE (AdSense Sites Table Style)
             Notice > change/update requist > growth ke notification
             ========================================================================= */}
-        <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
-          {/* Header & Tabs */}
-          <div className="p-5 sm:p-6 border-b border-slate-200 flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Bell className="w-5 h-5 text-indigo-600" />
-                  <h2 className="font-heading font-black text-xl text-slate-900">
-                    Studio Activity & Communication Streams
-                  </h2>
-                  {totalActiveNotifications > 0 && (
-                    <span className="bg-indigo-600 text-white text-[11px] font-mono font-bold px-2 py-0.5 rounded-full">
-                      {totalActiveNotifications} Active
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500">
-                  Official admin notices, game build change requests, and playtime growth milestone alerts.
-                </p>
+        <div className="bg-white rounded-xl border border-[#dadce0] overflow-hidden shadow-2xs">
+          {/* Top Header & Quick Search Bar */}
+          <div className="px-5 py-4 border-b border-[#e0e0e0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Bell className="w-4 h-4 text-[#1a73e8]" />
+                <h2 className="font-heading font-bold text-lg text-[#202124] tracking-tight">
+                  Studio Activity &amp; Communication Streams
+                </h2>
+                {totalActiveNotifications > 0 && (
+                  <span className="bg-[#e8f0fe] text-[#1a73e8] border border-[#d2e3fc] text-[11px] font-medium px-2 py-0.5 rounded-full">
+                    {totalActiveNotifications} Active
+                  </span>
+                )}
               </div>
+              <p className="text-xs text-[#5f6368]">
+                Official admin notices, game build change requests, and playtime growth alerts.
+              </p>
             </div>
 
-            {/* Navigation Tabs (Notice > change/update requist > growth ke notification) */}
-            <div className="inline-flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl text-xs font-semibold self-start">
-              <button
-                type="button"
-                onClick={() => setActiveTab('ALL')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'ALL'
-                    ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>All Updates</span>
-                <span className="ml-1.5 px-1.5 py-0.2 bg-slate-200 text-slate-700 rounded-md text-[10px]">
-                  {totalActiveNotifications}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('NOTICES')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  activeTab === 'NOTICES'
-                    ? 'bg-white text-indigo-700 shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Notice</span>
-                <span className="ml-0.5 px-1.5 py-0.2 bg-indigo-50 text-indigo-700 rounded-md text-[10px] font-mono">
-                  {allNotices.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('CHANGE_REQUESTS')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  activeTab === 'CHANGE_REQUESTS'
-                    ? 'bg-white text-amber-800 shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                <span>Change / Update Request</span>
-                <span className="ml-0.5 px-1.5 py-0.2 bg-amber-50 text-amber-800 rounded-md text-[10px] font-mono">
-                  {allChangeRequests.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('GROWTH')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  activeTab === 'GROWTH'
-                    ? 'bg-white text-emerald-800 shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Growth Notifications</span>
-                <span className="ml-0.5 px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded-md text-[10px] font-mono">
-                  {allGrowth.length}
-                </span>
-              </button>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-[#5f6368] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={filterQuery}
+                onChange={(e) => {
+                  setFilterQuery(e.target.value);
+                  setCurrentPage(1);
+                  setPageInput('1');
+                }}
+                placeholder="Filter by title, game, or feedback..."
+                aria-label="Filter notifications"
+                className="w-full h-8 pl-8 pr-3 rounded-lg border border-[#dadce0] bg-white text-xs text-[#202124] placeholder:text-[#5f6368] focus:outline-none focus:border-[#1a73e8] focus:ring-1 focus:ring-[#1a73e8]"
+              />
             </div>
           </div>
 
-          {/* STREAM CONTENT AREA */}
-          <div className="divide-y divide-slate-100">
-            {/* 1. ADMIN NOTICES STREAM (Read-only official notices from Admin, fully readable) */}
-            {(activeTab === 'ALL' || activeTab === 'NOTICES') &&
-              allNotices.map((notice) => (
-                <div
-                  key={notice.id}
-                  onClick={() => setReadableNotice(notice)}
-                  className="p-5 sm:p-6 hover:bg-slate-50/70 transition-colors flex flex-col md:flex-row md:items-start justify-between gap-4 cursor-pointer"
-                >
-                  <div className="flex items-start gap-4 flex-1">
-                    <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
-                      <FileText className="w-5 h-5" />
-                    </div>
-                    <div className="space-y-1.5 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md uppercase tracking-wider">
-                          Official Admin Notice
-                        </span>
-                        {notice.pinned && (
-                          <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                            PINNED
-                          </span>
-                        )}
-                        <span className="text-slate-400 text-xs font-mono">•</span>
-                        <span className="text-slate-500 text-xs">{notice.timeAgo}</span>
-                        <span className="text-slate-400 text-xs font-mono">•</span>
-                        <span className="text-slate-500 text-xs font-medium">By {notice.author}</span>
-                      </div>
+          {/* AdSense-Style "Filters:" Toolbar Strip */}
+          <div className="px-5 py-2.5 border-b border-[#e0e0e0] bg-white flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex items-center gap-1.5 text-[#5f6368] font-medium mr-1">
+              <Filter className="w-3.5 h-3.5" />
+              <span>Filters:</span>
+            </div>
 
-                      <h3 className="font-heading font-bold text-base text-slate-900">
-                        {notice.title}
-                      </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ALL');
+                setCurrentPage(1);
+                setPageInput('1');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'ALL'
+                  ? 'bg-[#e8f0fe] text-[#1a73e8] border-[#d2e3fc]'
+                  : 'bg-white text-[#3c4043] border-[#dadce0] hover:bg-[#f8f9fa]'
+              }`}
+            >
+              {activeTab === 'ALL' && <Check className="w-3.5 h-3.5" />}
+              <span>All Updates</span>
+              <span className="text-[11px] opacity-80 tabular-nums">{totalActiveNotifications}</span>
+            </button>
 
-                      <p className="text-xs sm:text-sm text-slate-700 leading-relaxed max-w-3xl">
-                        {notice.body}
-                      </p>
-                    </div>
-                  </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('NOTICES');
+                setCurrentPage(1);
+                setPageInput('1');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'NOTICES'
+                  ? 'bg-[#e8f0fe] text-[#1a73e8] border-[#d2e3fc]'
+                  : 'bg-white text-[#3c4043] border-[#dadce0] hover:bg-[#f8f9fa]'
+              }`}
+            >
+              {activeTab === 'NOTICES' && <Check className="w-3.5 h-3.5" />}
+              <span>Notice</span>
+              <span className="text-[11px] opacity-80 tabular-nums">{allNotices.length}</span>
+            </button>
 
-                  <div
-                    className="flex items-center gap-2 self-end md:self-start shrink-0 pt-2 md:pt-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setReadableNotice(notice)}
-                      className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Read Full Notice</span>
-                    </button>
-                    {notice.actionUrl && (
-                      <Link
-                        href={notice.actionUrl}
-                        className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5"
-                      >
-                        <span>{notice.actionLabel || 'View Details'}</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </Link>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDismiss(notice.id)}
-                      title="Dismiss notice"
-                      className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xs transition-colors cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('CHANGE_REQUESTS');
+                setCurrentPage(1);
+                setPageInput('1');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'CHANGE_REQUESTS'
+                  ? 'bg-[#e8f0fe] text-[#1a73e8] border-[#d2e3fc]'
+                  : 'bg-white text-[#3c4043] border-[#dadce0] hover:bg-[#f8f9fa]'
+              }`}
+            >
+              {activeTab === 'CHANGE_REQUESTS' && <Check className="w-3.5 h-3.5" />}
+              <span>Change / Update Request</span>
+              <span className="text-[11px] opacity-80 tabular-nums">{allChangeRequests.length}</span>
+            </button>
 
-            {/* 2. CHANGE / UPDATE REQUEST STREAM (Open that specific game's form to modify & resubmit to Admin) */}
-            {crActionError && (
-              <div className="mx-5 mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-                {crActionError}
-              </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('GROWTH');
+                setCurrentPage(1);
+                setPageInput('1');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'GROWTH'
+                  ? 'bg-[#e8f0fe] text-[#1a73e8] border-[#d2e3fc]'
+                  : 'bg-white text-[#3c4043] border-[#dadce0] hover:bg-[#f8f9fa]'
+              }`}
+            >
+              {activeTab === 'GROWTH' && <Check className="w-3.5 h-3.5" />}
+              <span>Growth Notifications</span>
+              <span className="text-[11px] opacity-80 tabular-nums">{allGrowth.length}</span>
+            </button>
+
+            {(filterQuery || activeTab !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterQuery('');
+                  setActiveTab('ALL');
+                  setCurrentPage(1);
+                  setPageInput('1');
+                }}
+                className="ml-auto text-xs font-medium text-[#1a73e8] hover:underline px-2 py-1 cursor-pointer"
+              >
+                Clear filters
+              </button>
             )}
-            {(activeTab === 'ALL' || activeTab === 'CHANGE_REQUESTS') &&
-              allChangeRequests.map((cr) => (
-                <div
-                  key={cr.id}
-                  className={`p-5 sm:p-6 transition-colors flex flex-col md:flex-row md:items-start justify-between gap-4 ${
-                    cr.type === 'BUILD_REJECTED'
-                      ? 'bg-rose-50/40 hover:bg-rose-50/70 border-l-4 border-rose-500'
-                      : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
-                      ? 'bg-emerald-50/30 hover:bg-emerald-50/60 border-l-4 border-emerald-500'
-                      : cr.type === 'PENDING_ADMIN_REVIEW'
-                      ? 'bg-indigo-50/30 hover:bg-indigo-50/60 border-l-4 border-indigo-500'
-                      : 'bg-amber-50/30 hover:bg-amber-50/60 border-l-4 border-amber-500'
-                  }`}
-                >
-                  <div className="flex items-start gap-4 flex-1">
-                    <div
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 border ${
-                        cr.type === 'BUILD_REJECTED'
-                          ? 'bg-rose-100 border-rose-200 text-rose-700'
-                          : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
-                          ? 'bg-emerald-100 border-emerald-200 text-emerald-700'
-                          : cr.type === 'PENDING_ADMIN_REVIEW'
-                          ? 'bg-indigo-100 border-indigo-200 text-indigo-700'
-                          : 'bg-amber-100 border-amber-200 text-amber-800'
-                      }`}
-                    >
-                      {cr.type === 'BUILD_REJECTED' ? (
-                        <AlertTriangle className="w-5 h-5" />
-                      ) : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED' ? (
-                        <CheckCircle2 className="w-5 h-5" />
-                      ) : cr.type === 'PENDING_ADMIN_REVIEW' ? (
-                        <Clock className="w-5 h-5" />
-                      ) : (
-                        <RotateCcw className="w-5 h-5" />
-                      )}
-                    </div>
+          </div>
 
-                    <div className="space-y-2 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md uppercase tracking-wider border ${
-                            cr.type === 'BUILD_REJECTED'
-                              ? 'bg-rose-100 text-rose-800 border-rose-200'
-                              : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                              : cr.type === 'PENDING_ADMIN_REVIEW'
-                              ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
-                              : 'bg-amber-100 text-amber-800 border-amber-200'
-                          }`}
+          {crActionError && (
+            <div className="mx-5 my-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {crActionError}
+            </div>
+          )}
+
+          {/* AdSense Sites-Style Data Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] text-left border-collapse">
+              <thead className="border-b border-[#dadce0] bg-[#f8f9fa] text-[12px] font-medium text-[#5f6368]">
+                <tr>
+                  <th className="py-3 px-5 font-medium">Notification / Game</th>
+                  <th className="py-3 px-4 font-medium whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 font-medium">Details / Feedback</th>
+                  <th className="py-3 px-4 font-medium whitespace-nowrap">Action</th>
+                  <th className="py-3 px-5 font-medium whitespace-nowrap text-right">Last updated</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-[#e0e0e0] bg-white text-[13px] text-[#202124]">
+                {pagedRows.length > 0 ? (
+                  pagedRows.map((row) => {
+                    if (row.kind === 'NOTICE') {
+                      const notice = row.notice;
+                      const ts = formatAdSenseTimestamp(notice.createdAt, notice.timeAgo);
+                      return (
+                        <tr
+                          key={notice.id}
+                          className="hover:bg-[#f8f9fa] transition-colors align-top"
                         >
-                          {cr.type === 'CHANGE_COMPLETED'
-                            ? 'CHANGE COMPLETED • SENT TO ADMIN'
-                            : cr.severity}
-                        </span>
-                        <span className="text-slate-400 text-xs font-mono">•</span>
-                        <span className="text-slate-500 text-xs">{cr.timeAgo}</span>
-                        {cr.reviewedBy && (
-                          <>
-                            <span className="text-slate-400 text-xs font-mono">•</span>
-                            <span className="text-slate-500 text-xs font-medium">{cr.reviewedBy}</span>
-                          </>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        {cr.gameThumbnail && (
-                          <img
-                            src={cr.gameThumbnail}
-                            alt=""
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
-                            }}
-                            className="w-12 h-8 rounded-lg object-cover bg-slate-100 border border-slate-200 shrink-0"
-                          />
-                        )}
-                        <div>
-                          <h3 className="font-heading font-bold text-base text-slate-900">
-                            {cr.title}
-                          </h3>
-                          {cr.versionNumber && (
-                            <span className="text-[11px] font-mono text-slate-500 font-semibold">
-                              Target Version: {cr.versionNumber}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Admin Note / Review Feedback Card + "Change has been completed" action underneath */}
-                      <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs text-slate-700 space-y-3">
-                        <div className="space-y-1">
-                          <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider font-mono">
-                            Admin Review Feedback & Action Required:
-                          </span>
-                          <p className="leading-relaxed whitespace-pre-line text-slate-800 font-medium">
-                            {cr.adminNote}
-                          </p>
-                        </div>
-
-                        {cr.type === 'CHANGE_REQUESTED' && cr.submissionId && (
-                          <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <span className="text-[11px] text-slate-500">
-                              Done updating the game manually? Notify Admin to move this into Change Complete:
-                            </span>
+                          <td className="py-3.5 px-5 max-w-[260px]">
                             <button
                               type="button"
-                              disabled={completingCrId === cr.id}
-                              onClick={() => handleMarkChangeCompleted(cr)}
-                              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+                              onClick={() => setReadableNotice(notice)}
+                              className="text-left font-medium text-[#1a73e8] hover:underline cursor-pointer leading-snug block"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>
-                                {completingCrId === cr.id
-                                  ? 'Updating...'
-                                  : 'Change has been completed'}
-                              </span>
+                              {notice.title}
+                            </button>
+                            <div className="mt-1 flex items-center gap-1.5 flex-wrap text-[11px] text-[#5f6368]">
+                              {notice.pinned && (
+                                <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200">
+                                  PINNED
+                                </span>
+                              )}
+                              <span>By {notice.author || 'Admin Team'}</span>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-2 text-xs font-medium text-[#202124]">
+                              <span className="w-2 h-2 rounded-full bg-[#1a73e8] shrink-0" />
+                              <span>Official Admin Notice</span>
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 max-w-[320px]">
+                            <p className="text-xs text-[#3c4043] leading-relaxed line-clamp-2">
+                              {notice.body || '—'}
+                            </p>
+                          </td>
+
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setReadableNotice(notice)}
+                                className="px-2.5 py-1 rounded-md bg-white hover:bg-[#f1f3f4] text-[#1a73e8] border border-[#dadce0] text-xs font-medium transition-colors inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Read Full Notice</span>
+                              </button>
+                              {notice.actionUrl && (
+                                <Link
+                                  href={notice.actionUrl}
+                                  className="px-2.5 py-1 rounded-md bg-white hover:bg-[#f1f3f4] text-[#3c4043] border border-[#dadce0] text-xs font-medium transition-colors inline-flex items-center gap-1"
+                                >
+                                  <span>{notice.actionLabel || 'View'}</span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDismiss(notice.id)}
+                                title="Dismiss notice"
+                                className="px-2 py-1 rounded-md text-[#5f6368] hover:text-[#202124] hover:bg-[#f1f3f4] text-xs transition-colors cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-5 whitespace-nowrap text-right">
+                            <div className="text-xs font-medium text-[#202124] tabular-nums">
+                              {ts.dateLabel}
+                            </div>
+                            <div className="text-[11px] text-[#5f6368] font-mono tabular-nums mt-0.5">
+                              {ts.timeLabel}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    if (row.kind === 'CHANGE_REQUEST') {
+                      const cr = row.cr;
+                      const ts = formatAdSenseTimestamp(cr.createdAt, cr.timeAgo);
+                      const dotColor =
+                        cr.type === 'BUILD_REJECTED'
+                          ? 'bg-[#d93025]'
+                          : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
+                          ? 'bg-[#1e8e3e]'
+                          : cr.type === 'PENDING_ADMIN_REVIEW'
+                          ? 'bg-[#1a73e8]'
+                          : 'bg-[#f29900]';
+                      const statusText =
+                        cr.type === 'BUILD_REJECTED'
+                          ? 'Needs attention • Rejected'
+                          : cr.type === 'CHANGE_COMPLETED'
+                          ? 'Change completed'
+                          : cr.type === 'PENDING_ADMIN_REVIEW'
+                          ? 'Getting ready • In review'
+                          : cr.isPublishPaused
+                          ? 'Paused • Needs attention'
+                          : 'Requires review';
+
+                      return (
+                        <tr
+                          key={cr.id}
+                          className="hover:bg-[#f8f9fa] transition-colors align-top"
+                        >
+                          <td className="py-3.5 px-5 max-w-[270px]">
+                            <div className="flex items-start gap-2.5">
+                              {cr.gameThumbnail && (
+                                <img
+                                  src={cr.gameThumbnail}
+                                  alt=""
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = '/images/placeholders/thumb.png';
+                                  }}
+                                  className="w-10 h-7 rounded object-cover bg-slate-100 border border-[#dadce0] shrink-0 mt-0.5"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <Link
+                                  href={`/developer/submit?edit=${cr.gameId}&requestRef=${cr.id}`}
+                                  className="font-medium text-[#1a73e8] hover:underline leading-snug block"
+                                >
+                                  {cr.title}
+                                </Link>
+                                <div className="mt-0.5 flex items-center gap-1.5 flex-wrap text-[11px] text-[#5f6368]">
+                                  {cr.versionNumber && (
+                                    <span className="font-mono">v{cr.versionNumber}</span>
+                                  )}
+                                  {cr.reviewedBy && <span>• {cr.reviewedBy}</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#202124]">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                              <span>{statusText}</span>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 max-w-[360px]">
+                            <div className="space-y-2">
+                              <div>
+                                <span className="text-[10px] uppercase font-semibold text-[#5f6368] block tracking-wider">
+                                  Admin Review Feedback & Action Required:
+                                </span>
+                                <p className="text-xs text-[#3c4043] leading-relaxed whitespace-pre-line mt-0.5">
+                                  {cr.adminNote || '—'}
+                                </p>
+                              </div>
+
+                              {cr.type === 'CHANGE_REQUESTED' && cr.submissionId && (
+                                <div className="pt-1.5 border-t border-[#e0e0e0] flex items-center gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    disabled={completingCrId === cr.id}
+                                    onClick={() => handleMarkChangeCompleted(cr)}
+                                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>
+                                      {completingCrId === cr.id
+                                        ? 'Updating...'
+                                        : 'Change has been completed'}
+                                    </span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {cr.type === 'CHANGE_COMPLETED' && (
+                                <div className="text-[11px] text-[#1e8e3e] font-medium flex items-center gap-1">
+                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                  <span>Change has been completed — Sent to Admin queue</span>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Link
+                                href={`/developer/submit?edit=${cr.gameId}&requestRef=${cr.id}`}
+                                className="px-2.5 py-1 rounded-md bg-white hover:bg-[#f1f3f4] text-[#1a73e8] border border-[#dadce0] text-xs font-medium transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                title={`Open game update form for ${cr.gameTitle} to change info, upload build, and resubmit to Admin`}
+                              >
+                                <Sliders className="w-3 h-3" />
+                                <span>{cr.actionLabel || 'Open Game Form & Resubmit to Admin'}</span>
+                              </Link>
+                              {cr.sandboxUrl && (
+                                <Link
+                                  href={cr.sandboxUrl}
+                                  target="_blank"
+                                  className="px-2.5 py-1 rounded-md bg-white hover:bg-[#f1f3f4] text-[#3c4043] border border-[#dadce0] text-xs font-medium transition-colors inline-flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Sandbox</span>
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDismiss(cr.id)}
+                                title="Dismiss request"
+                                className="px-2 py-1 rounded-md text-[#5f6368] hover:text-[#202124] hover:bg-[#f1f3f4] text-xs transition-colors cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-5 whitespace-nowrap text-right">
+                            <div className="text-xs font-medium text-[#202124] tabular-nums">
+                              {ts.dateLabel}
+                            </div>
+                            <div className="text-[11px] text-[#5f6368] font-mono tabular-nums mt-0.5">
+                              {ts.timeLabel}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    const growth = row.growth;
+                    const ts = formatAdSenseTimestamp(growth.createdAt, growth.timeAgo);
+                    return (
+                      <tr
+                        key={growth.id}
+                        className="hover:bg-[#f8f9fa] transition-colors align-top"
+                      >
+                        <td className="py-3.5 px-5 max-w-[260px]">
+                          <Link
+                            href={growth.actionUrl}
+                            className="font-medium text-[#1a73e8] hover:underline leading-snug block"
+                          >
+                            {growth.title}
+                          </Link>
+                          {growth.metric && (
+                            <span className="inline-block mt-1 px-1.5 py-0.2 rounded bg-[#f1f3f4] text-[#3c4043] text-[11px] font-mono">
+                              {growth.metric}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-2 text-xs font-medium text-[#202124]">
+                            <span className="w-2 h-2 rounded-full bg-[#1e8e3e] shrink-0" />
+                            <span>Ready • Verified Telemetry</span>
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 max-w-[320px]">
+                          <p className="text-xs text-[#3c4043] leading-relaxed">
+                            {growth.body || '—'}
+                          </p>
+                          {growth.trend && (
+                            <span className="inline-block mt-1 text-[11px] text-[#1e8e3e] font-medium">
+                              {growth.trend}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Link
+                              href={growth.actionUrl}
+                              className="px-2.5 py-1 rounded-md bg-white hover:bg-[#f1f3f4] text-[#1a73e8] border border-[#dadce0] text-xs font-medium transition-colors inline-flex items-center gap-1"
+                            >
+                              <span>{growth.actionLabel}</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDismiss(growth.id)}
+                              title="Dismiss notification"
+                              className="px-2 py-1 rounded-md text-[#5f6368] hover:text-[#202124] hover:bg-[#f1f3f4] text-xs transition-colors cursor-pointer"
+                            >
+                              Dismiss
                             </button>
                           </div>
-                        )}
+                        </td>
 
-                        {cr.type === 'CHANGE_COMPLETED' && (
-                          <div className="pt-2.5 border-t border-emerald-100 flex items-center justify-between gap-2 text-[11px] text-emerald-700 font-semibold">
-                            <span className="flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>
-                                Change has been completed — Moved to Admin Change Complete queue
-                              </span>
-                            </span>
-                            {cr.changeCompletedAt && (
-                              <span className="text-[10px] font-mono text-emerald-600 shrink-0">
-                                {new Date(cr.changeCompletedAt).toLocaleDateString('en-IN', {
-                                  day: '2-digit',
-                                  month: 'short',
-                                })}
-                              </span>
-                            )}
+                        <td className="py-3.5 px-5 whitespace-nowrap text-right">
+                          <div className="text-xs font-medium text-[#202124] tabular-nums">
+                            {ts.dateLabel}
                           </div>
-                        )}
+                          <div className="text-[11px] text-[#5f6368] font-mono tabular-nums mt-0.5">
+                            {ts.timeLabel}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="px-6 py-12 text-center">
+                      <div className="max-w-md mx-auto space-y-2.5">
+                        <CheckCircle2 className="w-9 h-9 text-[#1e8e3e] mx-auto" />
+                        <h4 className="text-sm font-semibold text-[#202124]">
+                          {totalActiveNotifications > 0
+                            ? 'No Matching Updates'
+                            : 'All Updates Reviewed'}
+                        </h4>
+                        <p className="text-xs text-[#5f6368]">
+                          {totalActiveNotifications > 0
+                            ? 'No notifications match your current filter selection. Clear filters to view all studio updates.'
+                            : 'You are completely caught up! New admin notices, game build change requests, and playtime growth alerts will appear here.'}
+                        </p>
                       </div>
-                    </div>
-                  </div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 self-end md:self-start shrink-0 pt-2 md:pt-0">
-                    {cr.sandboxUrl && (
-                      <Link
-                        href={cr.sandboxUrl}
-                        target="_blank"
-                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors flex items-center justify-center gap-1"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Sandbox</span>
-                      </Link>
-                    )}
-                    <Link
-                      href={`/developer/submit?edit=${cr.gameId}&requestRef=${cr.id}`}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer ${
-                        cr.type === 'BUILD_REJECTED'
-                          ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                          : cr.type === 'APPROVAL_NOTICE' || cr.type === 'CHANGE_COMPLETED'
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                          : cr.type === 'PENDING_ADMIN_REVIEW'
-                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                          : 'bg-amber-600 hover:bg-amber-500 text-white'
-                      }`}
-                      title={`Open game update form for ${cr.gameTitle} to change info, upload build, and resubmit to Admin`}
-                    >
-                      <Sliders className="w-3.5 h-3.5" />
-                      <span>{cr.actionLabel || 'Open Game Form & Resubmit to Admin'}</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => handleDismiss(cr.id)}
-                      title="Dismiss request"
-                      className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xs transition-colors cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              ))}
+          {/* AdSense-Style Bottom Pagination Bar ("Go to page: of 1 | Show rows: 50 | 1 - 1 of 1") */}
+          <div className="px-5 py-2.5 border-t border-[#dadce0] bg-white flex flex-wrap items-center justify-end gap-4 sm:gap-6 text-xs text-[#5f6368]">
+            <div className="flex items-center gap-2">
+              <span>Go to page:</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={pageInput}
+                aria-label="Go to page"
+                onChange={(e) => setPageInput(e.target.value.replace(/[^0-9]/g, ''))}
+                onBlur={() => commitPageInput(pageInput)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitPageInput(pageInput);
+                  }
+                }}
+                className="w-10 h-7 border-b border-[#dadce0] focus:border-[#1a73e8] focus:outline-none text-center text-xs text-[#202124] bg-transparent tabular-nums"
+              />
+              <span className="tabular-nums">of {totalPages}</span>
+            </div>
 
-            {/* 3. GROWTH & MILESTONE NOTIFICATIONS */}
-            {(activeTab === 'ALL' || activeTab === 'GROWTH') &&
-              allGrowth.map((growth) => (
-                <div
-                  key={growth.id}
-                  className="p-5 sm:p-6 hover:bg-slate-50/60 transition-colors flex flex-col md:flex-row md:items-start justify-between gap-4"
-                >
-                  <div className="flex items-start gap-4 flex-1">
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
-                      {growth.type === 'PLAYTIME_SPIKE' ? (
-                        <Flame className="w-5 h-5 text-amber-500" />
-                      ) : (
-                        <TrendingUp className="w-5 h-5 text-indigo-600" />
-                      )}
-                    </div>
+            <div className="h-4 w-px bg-[#e0e0e0] hidden sm:block" />
 
-                    <div className="space-y-1.5 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md uppercase tracking-wider">
-                          {growth.severity}
-                        </span>
-                        <span className="text-slate-400 text-xs font-mono">•</span>
-                        <span className="text-slate-500 text-xs">{growth.timeAgo}</span>
-                        {growth.metric && (
-                          <span className="bg-slate-100 text-slate-800 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md">
-                            {growth.metric}
-                          </span>
-                        )}
-                        {growth.trend && (
-                          <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-emerald-200">
-                            {growth.trend}
-                          </span>
-                        )}
-                      </div>
+            <label className="flex items-center gap-2">
+              <span>Show rows</span>
+              <select
+                value={rowsPerPage}
+                aria-label="Show rows"
+                onChange={(e) => {
+                  const nextSize = Number.parseInt(e.target.value, 10) || 50;
+                  setRowsPerPage(nextSize);
+                  setCurrentPage(1);
+                  setPageInput('1');
+                }}
+                className="h-7 px-1.5 border-b border-[#dadce0] focus:border-[#1a73e8] focus:outline-none bg-transparent text-xs text-[#202124] cursor-pointer tabular-nums"
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
 
-                      <h3 className="font-heading font-bold text-base text-slate-900">
-                        {growth.title}
-                      </h3>
+            <span className="tabular-nums text-[#202124] font-medium">
+              {totalFilteredRows === 0
+                ? '0 - 0 of 0'
+                : `${pageStart + 1} - ${pageEnd} of ${totalFilteredRows}`}
+            </span>
 
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-3xl">
-                        {growth.body}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end md:self-start shrink-0 pt-2 md:pt-0">
-                    <Link
-                      href={growth.actionUrl}
-                      className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5"
-                    >
-                      <span>{growth.actionLabel}</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => handleDismiss(growth.id)}
-                      title="Dismiss notification"
-                      className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xs transition-colors cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-            {/* Empty Stream State */}
-            {totalActiveNotifications === 0 && (
-              <div className="p-12 text-center space-y-3">
-                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-                <h4 className="text-base font-bold text-slate-900">All Updates Reviewed</h4>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  You are completely caught up! New admin notices, game build change requests, and playtime growth alerts will appear here.
-                </p>
-              </div>
-            )}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous page"
+                disabled={safePage <= 1}
+                onClick={() => {
+                  const prev = Math.max(1, safePage - 1);
+                  setCurrentPage(prev);
+                  setPageInput(String(prev));
+                }}
+                className="p-1.5 rounded-full hover:bg-[#f1f3f4] disabled:opacity-35 disabled:hover:bg-transparent text-[#5f6368] cursor-pointer disabled:cursor-default transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next page"
+                disabled={safePage >= totalPages}
+                onClick={() => {
+                  const next = Math.min(totalPages, safePage + 1);
+                  setCurrentPage(next);
+                  setPageInput(String(next));
+                }}
+                className="p-1.5 rounded-full hover:bg-[#f1f3f4] disabled:opacity-35 disabled:hover:bg-transparent text-[#5f6368] cursor-pointer disabled:cursor-default transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
 

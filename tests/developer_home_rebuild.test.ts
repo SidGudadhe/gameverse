@@ -553,4 +553,63 @@ describe('Developer Homepage Rebuild, In-Game Ad Revenue Split & Studio Streams'
       expect(devContent).toContain('No Matching Updates');
     });
   });
+
+  describe('10. Bottom Submit Notification, Field Auto-Locator & Direct In-Account Creator Agreement', () => {
+    it('returns AGREEMENT_REQUIRED without exposing /developer/onboard URL when submitting without an active agreement', async () => {
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const devWithoutAgreement = gvDb.createUser({
+        id: `usr-dev-noagr-${uid}`,
+        name: 'No Agreement Studio',
+        email: `noagr-${uid}@studio.dev`,
+        passwordHash: await hashPassword('NoAgrPass123!'),
+        role: 'DEVELOPER',
+        emailVerified: true,
+      });
+      const devToken = generateToken({
+        userId: devWithoutAgreement.id,
+        email: devWithoutAgreement.email,
+        role: devWithoutAgreement.role,
+        name: devWithoutAgreement.name,
+        portal: 'DEVELOPER',
+      });
+
+      const res = await submitGame(
+        new NextRequest('http://localhost:3000/api/developer/submit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${devToken}`,
+          },
+          body: JSON.stringify({
+            title: 'Agreement Pending Title',
+            slug: `agr-pending-${uid}`,
+            rightsConfirmed: true,
+            prohibitedContentConfirmed: true,
+          }),
+        })
+      );
+      expect(res.status).toBe(403);
+      const data = await res.json();
+      expect(data.code).toBe('AGREEMENT_REQUIRED');
+      expect(data.error).not.toContain('/developer/onboard');
+    });
+
+    it('renders submit error notification at the bottom above Submit, locates missing fields, and opens in-account Agreement modal', () => {
+      const formIndex = submitContent.indexOf('<form onSubmit={handleSubmit} noValidate');
+      const alertIndex = submitContent.indexOf('role="alert"');
+      const submitBtnIndex = submitContent.indexOf('Submit Build for QA Review');
+
+      expect(formIndex).toBeGreaterThan(-1);
+      expect(alertIndex).toBeGreaterThan(formIndex);
+      expect(alertIndex).toBeLessThan(submitBtnIndex);
+
+      expect(submitContent).toContain('validateSubmissionFields');
+      expect(submitContent).toContain('scrollToAndFocusField');
+      expect(submitContent).toContain('resolveServerErrorField');
+      expect(submitContent).toContain('showAgreementModal');
+      expect(submitContent).toContain('handleAcceptAgreementAndSubmit');
+      expect(submitContent).toContain('<CreatorAgreementTerms');
+      expect(submitContent).not.toContain('Please visit /developer/onboard');
+    });
+  });
 });

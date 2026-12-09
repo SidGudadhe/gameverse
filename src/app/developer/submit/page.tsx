@@ -5,11 +5,14 @@ import Link from 'next/link';
 import {
   UploadCloud,
   CheckCircle,
+  CheckCircle2,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Shield,
   FileArchive,
+  FileText,
   Sparkles,
   Bot,
   User,
@@ -25,13 +28,75 @@ import {
   Video,
   Loader2,
   Sliders,
+  X,
 } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import DeveloperLogo from '@/components/ui/DeveloperLogo';
+import CreatorAgreementTerms from '@/components/developer/CreatorAgreementTerms';
+
+type SubmitFieldKey =
+  | 'zipArchive'
+  | 'title'
+  | 'slug'
+  | 'versionNumber'
+  | 'thumbnailUrl'
+  | 'bannerUrl'
+  | 'gameplayVideoUrl'
+  | 'rightsConfirmed'
+  | 'prohibitedConfirmed'
+  | 'termsAgreed';
+
+const FIELD_DOM_IDS: Record<SubmitFieldKey, string> = {
+  zipArchive: 'field-zip-archive',
+  title: 'field-title',
+  slug: 'field-slug',
+  versionNumber: 'field-version-number',
+  thumbnailUrl: 'field-thumbnail-url',
+  bannerUrl: 'field-banner-url',
+  gameplayVideoUrl: 'field-gameplay-video-url',
+  rightsConfirmed: 'field-rights-confirmed',
+  prohibitedConfirmed: 'field-prohibited-confirmed',
+  termsAgreed: 'field-terms-agreed',
+};
+
+function isValidOptionalAssetUrl(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return true;
+  if (val.startsWith('/')) return !val.startsWith('//');
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function resolveServerErrorField(message: string): SubmitFieldKey | null {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('rejected') ||
+    lower.includes('zip') ||
+    lower.includes('archive') ||
+    lower.includes('upload session')
+  ) {
+    return 'zipArchive';
+  }
+  if (lower.includes('title')) return 'title';
+  if (lower.includes('slug')) return 'slug';
+  if (lower.includes('version')) return 'versionNumber';
+  if (lower.includes('thumbnail')) return 'thumbnailUrl';
+  if (lower.includes('banner')) return 'bannerUrl';
+  if (lower.includes('video')) return 'gameplayVideoUrl';
+  if (lower.includes('copyright')) return 'rightsConfirmed';
+  if (lower.includes('prohibited')) return 'prohibitedConfirmed';
+  return null;
+}
 
 export default function GameSubmitPage() {
+  const { user, setSession } = useAuth();
   // Build & File state
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -73,9 +138,16 @@ export default function GameSubmitPage() {
   const [prohibitedConfirmed, setProhibitedConfirmed] = useState(false);
   const [termsAgreed, setTermsAgreed] = useState(false);
 
-  // Submission state
+  // Submission & validation locator state
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<SubmitFieldKey, string>>>({});
+  const [activeErrorField, setActiveErrorField] = useState<SubmitFieldKey | null>(null);
+  const [agreementRequiredError, setAgreementRequiredError] = useState(false);
+  const [showAgreementModal, setShowAgreementModal] = useState(false);
+  const [modalAgreedToTerms, setModalAgreedToTerms] = useState(false);
+  const [agreeingSubmitting, setAgreeingSubmitting] = useState(false);
+  const [agreementModalError, setAgreementModalError] = useState<string | null>(null);
   const [submittedData, setSubmittedData] = useState<any>(null);
 
   // Draft persistence & Submissions Status tab
@@ -404,24 +476,125 @@ export default function GameSubmitPage() {
     }
   };
 
-  // Submit complete metadata to /api/developer/submit
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitError(null);
-
-    if (!rightsConfirmed || !prohibitedConfirmed || !termsAgreed) {
-      setSubmitError('You must confirm copyright ownership, certify no prohibited content, and agree to distribution terms.');
-      return;
+  const clearFieldError = (key: SubmitFieldKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (activeErrorField === key) {
+      setActiveErrorField(null);
     }
+  };
 
+  const scrollToAndFocusField = (fieldKey: SubmitFieldKey) => {
+    setActiveErrorField(fieldKey);
+    if (typeof document === 'undefined') return;
+    requestAnimationFrame(() => {
+      const target = document.getElementById(FIELD_DOM_IDS[fieldKey]);
+      if (!target) return;
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (typeof (target as HTMLElement).focus === 'function') {
+        try {
+          (target as HTMLElement).focus({ preventScroll: true });
+        } catch {
+          (target as HTMLElement).focus();
+        }
+      }
+    });
+  };
+
+  const validateSubmissionFields = (): { key: SubmitFieldKey; message: string } | null => {
     if (editingGame?.status === 'REJECTED' && !uploadSessionId && !tempUploadId) {
-      setSubmitError(
-        'This game was rejected by Admin. Please upload a fresh game ZIP build archive before resubmitting.'
-      );
-      return;
+      return {
+        key: 'zipArchive',
+        message: 'This game was rejected by Admin. Please upload a fresh game ZIP build archive before resubmitting.',
+      };
     }
 
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      return {
+        key: 'title',
+        message: 'Please enter a Game Title before submitting.',
+      };
+    }
+    if (cleanTitle.length < 3) {
+      return {
+        key: 'title',
+        message: 'Game Title must be at least 3 characters long.',
+      };
+    }
+
+    const cleanSlug = slug.trim();
+    if (!cleanSlug || !/[a-zA-Z0-9]/.test(cleanSlug)) {
+      return {
+        key: 'slug',
+        message: 'Please enter a valid URL Slug containing letters or numbers (e.g. cyber-runner).',
+      };
+    }
+
+    const cleanVersion = versionNumber.trim();
+    if (!cleanVersion || !/^[a-zA-Z0-9._-]+$/.test(cleanVersion)) {
+      return {
+        key: 'versionNumber',
+        message: 'Please enter a valid Version Release String (e.g. 1.0.0).',
+      };
+    }
+
+    if (!isValidOptionalAssetUrl(thumbnailUrl)) {
+      return {
+        key: 'thumbnailUrl',
+        message: 'Thumbnail Image URL must start with https://, http://, or /.',
+      };
+    }
+
+    if (!isValidOptionalAssetUrl(bannerUrl)) {
+      return {
+        key: 'bannerUrl',
+        message: 'Banner Artwork URL must start with https://, http://, or /.',
+      };
+    }
+
+    if (!isValidOptionalAssetUrl(gameplayVideoUrl)) {
+      return {
+        key: 'gameplayVideoUrl',
+        message: 'Gameplay Preview Video URL must start with https://, http://, or /.',
+      };
+    }
+
+    if (!rightsConfirmed) {
+      return {
+        key: 'rightsConfirmed',
+        message: 'Please check the Copyright & IP Warranty box before submitting.',
+      };
+    }
+
+    if (!prohibitedConfirmed) {
+      return {
+        key: 'prohibitedConfirmed',
+        message: 'Please check the Safety & Prohibited Content Certification box before submitting.',
+      };
+    }
+
+    if (!termsAgreed) {
+      return {
+        key: 'termsAgreed',
+        message: 'Please agree to the Gameverse Creator Distribution Agreement checkbox before submitting.',
+      };
+    }
+
+    return null;
+  };
+
+  // Core API submission routine shared by normal Submit & post-Agreement auto-resubmit
+  const executeSubmission = async () => {
     setSubmitting(true);
+    setSubmitError(null);
+    setAgreementRequiredError(false);
 
     try {
       const payload = {
@@ -447,8 +620,8 @@ export default function GameSubmitPage() {
         gameplayVideoUrl,
         previewVideoUrl: gameplayVideoUrl,
         licensingNotes,
-        rightsConfirmed: true,
-        prohibitedContentConfirmed: true,
+        rightsConfirmed: Boolean(rightsConfirmed),
+        prohibitedContentConfirmed: Boolean(prohibitedConfirmed),
         tempUploadId: tempUploadId || undefined,
         uploadSessionId: uploadSessionId || undefined,
         editingGameId: editingGame?.id || undefined,
@@ -465,15 +638,99 @@ export default function GameSubmitPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        setSubmitError(data.error || 'Failed to submit game build.');
+        const rawMsg = String(data.error || 'Failed to submit game build.');
+        const isAgreementMissing =
+          data.code === 'AGREEMENT_REQUIRED' ||
+          (res.status === 403 && /creator agreement/i.test(rawMsg));
+
+        if (isAgreementMissing) {
+          setAgreementRequiredError(true);
+          setActiveErrorField(null);
+          setSubmitError(
+            'Your Creator Agreement has not been accepted on your studio account yet. Accept the Creator Agreement directly below to finish submitting this game.'
+          );
+          setAgreementModalError(null);
+          setShowAgreementModal(true);
+          return;
+        }
+
+        const cleanMsg = rawMsg.replace(/\s*Please visit\s+\/developer\/onboard\.?/gi, '').trim();
+        setSubmitError(cleanMsg);
+        const mappedField = resolveServerErrorField(cleanMsg);
+        if (mappedField) {
+          setFieldErrors({ [mappedField]: cleanMsg });
+          scrollToAndFocusField(mappedField);
+        }
       } else {
         localStorage.removeItem('gv_pending_game_draft');
+        setFieldErrors({});
+        setActiveErrorField(null);
         setSubmittedData(data);
       }
     } catch (err: any) {
       setSubmitError(`Submission request error: ${err.message}`);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Submit complete metadata to /api/developer/submit
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+    setFieldErrors({});
+    setActiveErrorField(null);
+    setAgreementRequiredError(false);
+
+    const validationFailure = validateSubmissionFields();
+    if (validationFailure) {
+      setFieldErrors({ [validationFailure.key]: validationFailure.message });
+      setSubmitError(validationFailure.message);
+      scrollToAndFocusField(validationFailure.key);
+      return;
+    }
+
+    await executeSubmission();
+  };
+
+  // Accept Creator Agreement directly from the developer's account & resume submission
+  const handleAcceptAgreementAndSubmit = async () => {
+    if (!modalAgreedToTerms) {
+      setAgreementModalError('Please check the box to accept the Creator Agreement before continuing.');
+      return;
+    }
+
+    setAgreeingSubmitting(true);
+    setAgreementModalError(null);
+
+    try {
+      const res = await fetch('/api/developer/onboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agreementVersion: 'v1.0-2026',
+          studioName: user?.name || title.trim() || 'Creator Studio',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAgreementModalError(data.error || 'Could not record Creator Agreement. Please try again.');
+        return;
+      }
+
+      if (data.user && setSession) {
+        setSession(data.user);
+      }
+
+      setShowAgreementModal(false);
+      setAgreementRequiredError(false);
+      setSubmitError(null);
+      setTermsAgreed(true);
+      await executeSubmission();
+    } catch {
+      setAgreementModalError('Network error while recording your agreement. Please retry.');
+    } finally {
+      setAgreeingSubmitting(false);
     }
   };
 
@@ -770,18 +1027,8 @@ export default function GameSubmitPage() {
         </div>
       ) : null}
 
-      {activeTab === 'upload' && submitError && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-3">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
-          <div>
-            <p className="font-bold">Submission Incomplete</p>
-            <p>{submitError}</p>
-          </div>
-        </div>
-      )}
-
       {activeTab === 'upload' && (
-        <form onSubmit={handleSubmit} className="space-y-8">
+        <form onSubmit={handleSubmit} noValidate className="space-y-8">
           {/* Active Edit Mode Banner */}
           {editingGame && (
             <div className="p-5 rounded-2xl bg-indigo-50/90 border border-indigo-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in">
@@ -857,11 +1104,22 @@ export default function GameSubmitPage() {
           </div>
 
           <div className="space-y-4">
-            <label className="block border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-slate-50 hover:bg-slate-100/60">
+            <label
+              id={FIELD_DOM_IDS.zipArchive}
+              tabIndex={-1}
+              className={`block border-2 border-dashed rounded-2xl p-8 text-center cursor-pointer transition-colors focus:outline-none ${
+                fieldErrors.zipArchive
+                  ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50/40'
+                  : 'border-slate-300 hover:border-indigo-400 bg-slate-50 hover:bg-slate-100/60'
+              }`}
+            >
               <input
                 type="file"
                 accept=".zip"
-                onChange={handleFileSelect}
+                onChange={(e) => {
+                  clearFieldError('zipArchive');
+                  handleFileSelect(e);
+                }}
                 className="hidden"
                 disabled={uploading}
               />
@@ -887,6 +1145,13 @@ export default function GameSubmitPage() {
                 </div>
               </div>
             </label>
+
+            {fieldErrors.zipArchive && (
+              <p className="text-xs font-medium text-rose-600 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{fieldErrors.zipArchive}</span>
+              </p>
+            )}
 
             {/* Live Upload Progress Bar */}
             {uploading && (
@@ -973,35 +1238,64 @@ export default function GameSubmitPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label
+                htmlFor={FIELD_DOM_IDS.title}
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
                 Game Title <span className="text-rose-600">*</span>
               </label>
               <input
+                id={FIELD_DOM_IDS.title}
                 type="text"
                 value={title}
-                onChange={(e) => handleTitleChange(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('title');
+                  clearFieldError('slug');
+                  handleTitleChange(e.target.value);
+                }}
                 placeholder="e.g. Skyward Drift"
                 required
-                className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
+                className={`w-full bg-white border rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none shadow-xs ${
+                  fieldErrors.title
+                    ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500'
+                    : 'border-slate-300 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.title && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1">{fieldErrors.title}</p>
+              )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label
+                htmlFor={FIELD_DOM_IDS.slug}
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
                 URL Slug <span className="text-rose-600">*</span>
               </label>
               <input
+                id={FIELD_DOM_IDS.slug}
                 type="text"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('slug');
+                  setSlug(e.target.value);
+                }}
                 placeholder="neon-cyber-runner-2088"
                 required
                 readOnly={Boolean(editingGame)}
                 title={editingGame ? 'Existing game URL slug is locked so player bookmarks and leaderboards stay intact' : undefined}
-                className={`w-full border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-indigo-700 font-mono placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs ${
-                  editingGame ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'
+                className={`w-full border rounded-xl px-4 py-2.5 text-xs text-indigo-700 font-mono placeholder-slate-400 focus:outline-none shadow-xs ${
+                  fieldErrors.slug
+                    ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500 bg-rose-50/30'
+                    : editingGame
+                    ? 'border-slate-300 bg-slate-100 cursor-not-allowed'
+                    : 'border-slate-300 focus:border-indigo-500 bg-white'
                 }`}
               />
+              {fieldErrors.slug && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1">{fieldErrors.slug}</p>
+              )}
             </div>
           </div>
 
@@ -1052,17 +1346,31 @@ export default function GameSubmitPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label
+                htmlFor={FIELD_DOM_IDS.versionNumber}
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
                 Version Release String <span className="text-rose-600">*</span>
               </label>
               <input
+                id={FIELD_DOM_IDS.versionNumber}
                 type="text"
                 value={versionNumber}
-                onChange={(e) => setVersionNumber(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('versionNumber');
+                  setVersionNumber(e.target.value);
+                }}
                 placeholder="1.0.0"
                 required
-                className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-900 font-mono placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
+                className={`w-full bg-white border rounded-xl px-4 py-2.5 text-xs text-slate-900 font-mono placeholder-slate-400 focus:outline-none shadow-xs ${
+                  fieldErrors.versionNumber
+                    ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500'
+                    : 'border-slate-300 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.versionNumber && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1">{fieldErrors.versionNumber}</p>
+              )}
             </div>
           </div>
 
@@ -1190,16 +1498,30 @@ export default function GameSubmitPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div className="space-y-3">
-              <label className="block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor={FIELD_DOM_IDS.thumbnailUrl}
+                className="block text-xs font-semibold text-slate-700"
+              >
                 Thumbnail Image URL (1:1 Ratio, 512x512)
               </label>
               <input
+                id={FIELD_DOM_IDS.thumbnailUrl}
                 type="url"
                 value={thumbnailUrl}
-                onChange={(e) => setThumbnailUrl(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('thumbnailUrl');
+                  setThumbnailUrl(e.target.value);
+                }}
                 placeholder="https://..."
-                className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 shadow-xs"
+                className={`w-full bg-white border rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none shadow-xs ${
+                  fieldErrors.thumbnailUrl
+                    ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500'
+                    : 'border-slate-300 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.thumbnailUrl && (
+                <p className="text-[11px] font-medium text-rose-600">{fieldErrors.thumbnailUrl}</p>
+              )}
               <div className="w-24 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs">
                 <img
                   src={thumbnailUrl || '/images/placeholders/thumb.png'}
@@ -1213,16 +1535,30 @@ export default function GameSubmitPage() {
             </div>
 
             <div className="space-y-3">
-              <label className="block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor={FIELD_DOM_IDS.bannerUrl}
+                className="block text-xs font-semibold text-slate-700"
+              >
                 Banner Artwork URL (16:9 Ratio, 1920x1080)
               </label>
               <input
+                id={FIELD_DOM_IDS.bannerUrl}
                 type="url"
                 value={bannerUrl}
-                onChange={(e) => setBannerUrl(e.target.value)}
+                onChange={(e) => {
+                  clearFieldError('bannerUrl');
+                  setBannerUrl(e.target.value);
+                }}
                 placeholder="https://..."
-                className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 shadow-xs"
+                className={`w-full bg-white border rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none shadow-xs ${
+                  fieldErrors.bannerUrl
+                    ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500'
+                    : 'border-slate-300 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.bannerUrl && (
+                <p className="text-[11px] font-medium text-rose-600">{fieldErrors.bannerUrl}</p>
+              )}
               <div className="w-48 h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs">
                 <img
                   src={bannerUrl || '/images/placeholders/banner.png'}
@@ -1256,16 +1592,30 @@ export default function GameSubmitPage() {
               <div className="space-y-3">
                 {/* Direct Video URL input */}
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  <label
+                    htmlFor={FIELD_DOM_IDS.gameplayVideoUrl}
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
                     Option A: Gameplay Video URL (.mp4 / .webm)
                   </label>
                   <input
+                    id={FIELD_DOM_IDS.gameplayVideoUrl}
                     type="url"
                     value={gameplayVideoUrl}
-                    onChange={(e) => setGameplayVideoUrl(e.target.value)}
+                    onChange={(e) => {
+                      clearFieldError('gameplayVideoUrl');
+                      setGameplayVideoUrl(e.target.value);
+                    }}
                     placeholder="https://.../gameplay-preview.mp4"
-                    className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-500 shadow-xs"
+                    className={`w-full bg-white border rounded-xl px-4 py-2 text-xs text-slate-900 focus:outline-none shadow-xs ${
+                      fieldErrors.gameplayVideoUrl
+                        ? 'border-rose-500 ring-2 ring-rose-500/25 focus:border-rose-500'
+                        : 'border-slate-300 focus:border-indigo-500'
+                    }`}
                   />
+                  {fieldErrors.gameplayVideoUrl && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">{fieldErrors.gameplayVideoUrl}</p>
+                  )}
                 </div>
 
                 {/* Video File Upload */}
@@ -1507,46 +1857,121 @@ export default function GameSubmitPage() {
 
           {/* Legal Warranties Checkboxes */}
           <div className="space-y-3 pt-2 border-t border-slate-200">
-            <label className="flex items-start gap-3 cursor-pointer">
+            <label
+              className={`flex items-start gap-3 cursor-pointer p-2.5 -mx-2.5 rounded-xl transition-colors ${
+                fieldErrors.rightsConfirmed ? 'bg-rose-50 border border-rose-300' : ''
+              }`}
+            >
               <input
+                id={FIELD_DOM_IDS.rightsConfirmed}
                 type="checkbox"
                 checked={rightsConfirmed}
-                onChange={(e) => setRightsConfirmed(e.target.checked)}
+                onChange={(e) => {
+                  clearFieldError('rightsConfirmed');
+                  setRightsConfirmed(e.target.checked);
+                }}
                 className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span className="text-xs text-slate-700 leading-relaxed">
-                <strong className="text-slate-900">Copyright & IP Warranty:</strong> I certify that our studio owns or holds valid commercial distribution licenses for all code, graphics, audio, fonts, and assets in this package.
+                <strong className="text-slate-900">Copyright &amp; IP Warranty:</strong> I certify that our studio owns or holds valid commercial distribution licenses for all code, graphics, audio, fonts, and assets in this package.
               </span>
             </label>
+            {fieldErrors.rightsConfirmed && (
+              <p className="text-[11px] font-medium text-rose-600 -mt-1">{fieldErrors.rightsConfirmed}</p>
+            )}
 
-            <label className="flex items-start gap-3 cursor-pointer">
+            <label
+              className={`flex items-start gap-3 cursor-pointer p-2.5 -mx-2.5 rounded-xl transition-colors ${
+                fieldErrors.prohibitedConfirmed ? 'bg-rose-50 border border-rose-300' : ''
+              }`}
+            >
               <input
+                id={FIELD_DOM_IDS.prohibitedConfirmed}
                 type="checkbox"
                 checked={prohibitedConfirmed}
-                onChange={(e) => setProhibitedConfirmed(e.target.checked)}
+                onChange={(e) => {
+                  clearFieldError('prohibitedConfirmed');
+                  setProhibitedConfirmed(e.target.checked);
+                }}
                 className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span className="text-xs text-slate-700 leading-relaxed">
-                <strong className="text-slate-900">Safety & Prohibited Content Certification:</strong> This build contains no malware, cryptominers, real-money gambling, adult/NSFW content, or hate speech.
+                <strong className="text-slate-900">Safety &amp; Prohibited Content Certification:</strong> This build contains no malware, cryptominers, real-money gambling, adult/NSFW content, or hate speech.
               </span>
             </label>
+            {fieldErrors.prohibitedConfirmed && (
+              <p className="text-[11px] font-medium text-rose-600 -mt-1">{fieldErrors.prohibitedConfirmed}</p>
+            )}
 
-            <label className="flex items-start gap-3 cursor-pointer">
+            <label
+              className={`flex items-start gap-3 cursor-pointer p-2.5 -mx-2.5 rounded-xl transition-colors ${
+                fieldErrors.termsAgreed ? 'bg-rose-50 border border-rose-300' : ''
+              }`}
+            >
               <input
+                id={FIELD_DOM_IDS.termsAgreed}
                 type="checkbox"
                 checked={termsAgreed}
-                onChange={(e) => setTermsAgreed(e.target.checked)}
+                onChange={(e) => {
+                  clearFieldError('termsAgreed');
+                  setTermsAgreed(e.target.checked);
+                }}
                 className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span className="text-xs text-slate-700 leading-relaxed">
                 I agree to the <strong className="text-slate-900">Gameverse Creator Distribution Agreement v1.0-2026</strong> and certify all build compliance disclosures above.
               </span>
             </label>
+            {fieldErrors.termsAgreed && (
+              <p className="text-[11px] font-medium text-rose-600 -mt-1">{fieldErrors.termsAgreed}</p>
+            )}
           </div>
         </div>
 
+        {/* Bottom Contextual Notification directly above Submit Button (Never at Top) */}
+        {submitError && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="p-4 sm:p-5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-600" />
+              <div className="space-y-1">
+                <p className="font-bold text-sm text-rose-950">
+                  {agreementRequiredError ? 'Creator Agreement Required' : 'Submission Incomplete'}
+                </p>
+                <p className="text-xs text-rose-800 leading-relaxed">{submitError}</p>
+              </div>
+            </div>
+
+            {agreementRequiredError ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAgreementModalError(null);
+                  setShowAgreementModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-xs transition-all shrink-0 self-end sm:self-center inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Review &amp; Accept Agreement</span>
+              </button>
+            ) : activeErrorField ? (
+              <button
+                type="button"
+                onClick={() => scrollToAndFocusField(activeErrorField)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-xs transition-all shrink-0 self-end sm:self-center inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+                <span>Locate Missing Field</span>
+              </button>
+            ) : null}
+          </div>
+        )}
+
         {/* Submit Action Bar */}
-        <div className="flex items-center justify-between pt-4">
+        <div className="flex items-center justify-between pt-2">
           <Link
             href="/developer/games"
             className="text-xs text-slate-500 hover:text-slate-900 transition-colors"
@@ -1569,6 +1994,108 @@ export default function GameSubmitPage() {
           </Button>
         </div>
       </form>
+      )}
+
+      {/* Direct In-Account Creator Agreement Modal (No redirect URL shown) */}
+      {showAgreementModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-agreement-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
+          onClick={() => {
+            if (!agreeingSubmitting) setShowAgreementModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-2xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden text-left"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6 border-b border-slate-200 bg-slate-50/70 flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                    Creator Studio Agreement (v1.0-2026)
+                  </span>
+                  <h2
+                    id="submit-agreement-modal-title"
+                    className="font-heading font-black text-xl text-slate-900"
+                  >
+                    Accept Creator Agreement to Continue
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Creator Agreement dialog"
+                disabled={agreeingSubmitting}
+                onClick={() => setShowAgreementModal(false)}
+                className="w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-800 border border-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Your studio account needs an active Creator Distribution Agreement before your game
+                build can be submitted for QA review. Review and agree below to submit your game
+                immediately.
+              </p>
+
+              <CreatorAgreementTerms className="h-56" />
+
+              <label className="flex items-start gap-3 cursor-pointer p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 transition-colors">
+                <input
+                  id="modal-agreement-checkbox"
+                  type="checkbox"
+                  checked={modalAgreedToTerms}
+                  onChange={(e) => {
+                    setModalAgreedToTerms(e.target.checked);
+                    if (e.target.checked) setAgreementModalError(null);
+                  }}
+                  className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span className="text-xs text-slate-800 font-semibold leading-relaxed">
+                  I have read, understood, and accept the GameVerse Creator Agreement (v1.0-2026). I
+                  agree that this acceptance will be recorded on my studio account.
+                </span>
+              </label>
+
+              {agreementModalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{agreementModalError}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={agreeingSubmitting}
+                onClick={() => setShowAgreementModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="success"
+                size="sm"
+                isLoading={agreeingSubmitting}
+                onClick={handleAcceptAgreementAndSubmit}
+                rightIcon={<CheckCircle2 className="w-4 h-4" />}
+              >
+                Agree &amp; Submit Game
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -31,7 +31,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Creator agreement must be executed before submitting games. Please visit /developer/onboard.',
+            code: 'AGREEMENT_REQUIRED',
+            error: 'Creator agreement must be accepted before submitting your game.',
           },
           { status: 403 }
         );
